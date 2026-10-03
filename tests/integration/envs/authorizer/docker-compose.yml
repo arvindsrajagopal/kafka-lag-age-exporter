@@ -1,0 +1,36 @@
+# Single-node CP 8.3 KRaft cluster with an authorizer enabled: SASL/SCRAM on the client-facing
+# listener, plus a second PLAINTEXT listener reachable only for test setup (ANONYMOUS is a
+# superuser there, so tests can create topics/groups/ACLs/SCRAM credentials without needing
+# credentials of their own).
+services:
+  authorizer:
+    image: confluentinc/cp-kafka:8.3.0
+    ports: ["19097:19097", "19098:19098"]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: >-
+        CONTROLLER:PLAINTEXT,BROKER:SASL_PLAINTEXT,SETUP:PLAINTEXT
+      KAFKA_LISTENERS: >-
+        BROKER://0.0.0.0:19097,SETUP://0.0.0.0:19098,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: BROKER://localhost:19097,SETUP://localhost:19098
+      KAFKA_INTER_BROKER_LISTENER_NAME: SETUP
+      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256
+      KAFKA_LISTENER_NAME_BROKER_SCRAM-SHA-256_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required;
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:ANONYMOUS
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+    healthcheck:
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19098"]

@@ -1,0 +1,68 @@
+# 3-broker CP 8.3 KRaft cluster (plaintext, localhost:39092-39094) for the scale
+# matrix only: per-broker ListOffsets counts need several brokers, and heap/open-file limits are
+# raised here (and nowhere else) to host as many topic-partitions as the Docker VM allows.
+# Per broker: heap BENCH_BROKER_HEAP (default -Xms1g -Xmx4g) inside a hard container limit
+# BENCH_BROKER_MEM (default 6g), so 3 brokers need ~18 GB of Docker memory. A hard limit makes
+# memory exhaustion kill one broker (which the test detects and reports as an invalid run)
+# instead of starving the whole Docker VM, as a 3 x 3 GB heap on a 7.7 GiB VM once did.
+x-broker: &broker
+  image: confluentinc/cp-kafka:8.3.0
+  mem_limit: ${BENCH_BROKER_MEM:-6g}
+  ulimits:
+    nofile: {soft: 1048576, hard: 1048576}
+  healthcheck:
+    interval: 5s
+    timeout: 15s
+    retries: 40
+
+x-env: &env
+  CLUSTER_ID: QmVuY2gzQ2x1c3RlcklE
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@bench1:9093,2@bench2:9093,3@bench3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "50"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+  KAFKA_HEAP_OPTS: ${BENCH_BROKER_HEAP:--Xms1g -Xmx4g}
+
+services:
+  bench1:
+    <<: *broker
+    hostname: bench1
+    ports: ["127.0.0.1:39092:39092"]
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: "1"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:39092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://bench1:9092,EXTERNAL://localhost:39092
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "bench1:9092"]
+
+  bench2:
+    <<: *broker
+    hostname: bench2
+    ports: ["127.0.0.1:39093:39093"]
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: "2"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:39093,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://bench2:9092,EXTERNAL://localhost:39093
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "bench2:9092"]
+
+  bench3:
+    <<: *broker
+    hostname: bench3
+    ports: ["127.0.0.1:39094:39094"]
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: "3"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:39094,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://bench3:9092,EXTERNAL://localhost:39094
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "bench3:9092"]

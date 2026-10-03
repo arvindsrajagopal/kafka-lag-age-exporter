@@ -1,0 +1,205 @@
+# Manual test lab: 3-broker CP 8.3 KRaft cluster with mTLS on every listener and the ACL
+# authorizer on; the exporter (built image); a controllable load generator; Prometheus and
+# Grafana. Run it with ./lab (see README.md). All host ports bind to 127.0.0.1 only.
+name: backlog-lab
+
+x-broker: &broker
+  image: confluentinc/cp-kafka:8.3.0
+  depends_on:
+    certgen:
+      condition: service_completed_successfully
+  volumes:
+    - ./secrets:/etc/kafka/secrets:ro
+    - ./secrets:/secrets:ro  # client .properties files (healthcheck) use /secrets paths
+  healthcheck:
+    interval: 5s
+    timeout: 15s
+    retries: 40
+  restart: "no"
+
+x-broker-env: &broker-env
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker1:9093,2@broker2:9093,3@broker3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:SSL,INTERNAL:SSL,EXTERNAL:SSL
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_SSL_KEYSTORE_TYPE: PEM
+  KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/broker.keystore.pem
+  KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+  KAFKA_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/ca.pem
+  KAFKA_SSL_CLIENT_AUTH: required
+  # Certificate CN becomes the principal: CN=exporter -> User:exporter.
+  KAFKA_SSL_PRINCIPAL_MAPPING_RULES: RULE:^CN=([a-zA-Z0-9._-]+)$$/$$1/,DEFAULT
+  KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+  KAFKA_SUPER_USERS: User:broker;User:admin
+  KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+  KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+  KAFKA_MIN_INSYNC_REPLICAS: "2"
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+  KAFKA_HEAP_OPTS: -Xms384m -Xmx512m
+
+services:
+  certgen:
+    image: alpine:3.20
+    entrypoint: ["/bin/sh", "/lab/certgen.sh"]
+    environment:
+      ROTATE_METRICS: ${ROTATE_METRICS:-0}
+    volumes:
+      - ./secrets:/secrets
+      - ./certgen.sh:/lab/certgen.sh:ro
+
+  broker1:
+    <<: *broker
+    hostname: broker1
+    ports: ["127.0.0.1:29092:29092"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker1:9092,EXTERNAL://localhost:29092
+    healthcheck:
+      interval: 5s
+      timeout: 15s
+      retries: 40
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "broker1:9092",
+             "--command-config", "/secrets/admin.properties"]
+
+  broker2:
+    <<: *broker
+    hostname: broker2
+    ports: ["127.0.0.1:29093:29093"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29093,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker2:9092,EXTERNAL://localhost:29093
+    healthcheck:
+      interval: 5s
+      timeout: 15s
+      retries: 40
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "broker2:9092",
+             "--command-config", "/secrets/admin.properties"]
+
+  broker3:
+    <<: *broker
+    hostname: broker3
+    ports: ["127.0.0.1:29094:29094"]
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29094,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker3:9092,EXTERNAL://localhost:29094
+    healthcheck:
+      interval: 5s
+      timeout: 15s
+      retries: 40
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "broker3:9092",
+             "--command-config", "/secrets/admin.properties"]
+
+  init:
+    image: confluentinc/cp-kafka:8.3.0
+    entrypoint: ["/bin/bash", "/lab/init.sh"]
+    depends_on:
+      broker1: {condition: service_healthy}
+      broker2: {condition: service_healthy}
+      broker3: {condition: service_healthy}
+    volumes:
+      - ./secrets:/secrets:ro
+      - ./init.sh:/lab/init.sh:ro
+      - ./topics.txt:/lab/topics.txt:ro
+
+  tools:
+    # Idle container the ./lab script uses for perf tests and ACL changes.
+    image: confluentinc/cp-kafka:8.3.0
+    entrypoint: ["sleep", "infinity"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    volumes:
+      - ./secrets:/secrets:ro
+
+  # Two shards, as the README's "Scaling and tuning" section describes: the same CLUSTER_NAME, disjoint
+  # GROUP_ALLOWLISTs, and each its own MONITORING_GROUP_ID and client.id. `analytics` (shard b)
+  # reads `orders`, like shard a's `orders-processor`: a split by group can share topics.
+  exporter-a:
+    <<: &exporter
+      image: backlog-drain-exporter:dev
+      read_only: true
+      depends_on:
+        init: {condition: service_completed_successfully}
+      volumes:
+        - ./secrets:/certs:ro
+    ports: ["127.0.0.1:19443:9443", "127.0.0.1:18080:8080"]
+    environment:
+      <<: &exporter-env
+        CLUSTER_NAME: lab
+        KAFKA_BOOTSTRAP_SERVERS: broker1:9092,broker2:9092,broker3:9092
+        KAFKA_SECURITY_PROTOCOL: SSL
+        KAFKA_SSL_CA_LOCATION: /certs/ca.pem
+        KAFKA_SSL_CERTIFICATE_LOCATION: /certs/exporter.pem
+        KAFKA_SSL_KEY_LOCATION: /certs/exporter-key.pem
+        METRICS_HOST: 0.0.0.0
+        METRICS_PORT: "9443"
+        METRICS_TLS_CERT_FILE: /certs/metrics-server.pem
+        METRICS_TLS_KEY_FILE: /certs/metrics-server-key.pem
+        METRICS_CLIENT_CA_FILE: /certs/ca.pem
+        METRICS_TLS_RELOAD_INTERVAL_SECONDS: "15"
+        PROBE_HOST: 0.0.0.0
+        PROBE_PORT: "8080"
+        DIAGNOSTIC_METRICS_ENABLED: "true"
+      MONITORING_GROUP_ID: backlog-drain-exporter-lab-a
+      KAFKA_CLIENT_ID: backlog-drain-exporter-lab-a
+      GROUP_ALLOWLIST: orders-processor,payments-service,inventory-sync
+
+  exporter-b:
+    <<: *exporter
+    ports: ["127.0.0.1:19444:9443", "127.0.0.1:18081:8080"]
+    environment:
+      <<: *exporter-env
+      MONITORING_GROUP_ID: backlog-drain-exporter-lab-b
+      KAFKA_CLIENT_ID: backlog-drain-exporter-lab-b
+      GROUP_ALLOWLIST: clickstream,audit-archiver,analytics
+
+  loadgen:
+    image: backlog-drain-exporter:dev
+    read_only: true
+    entrypoint: ["python", "/lab/loadgen.py"]
+    healthcheck: {disable: true}  # the image's healthcheck probes the exporter, not this
+    depends_on:
+      init: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:18099:8099"]
+    volumes:
+      - ./secrets:/certs:ro
+      - ./loadgen.py:/lab/loadgen.py:ro
+      - ./topics.txt:/lab/topics.txt:ro
+      - ./groups.txt:/lab/groups.txt:ro
+    environment:
+      BOOTSTRAP: broker1:9092,broker2:9092,broker3:9092
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    depends_on: [exporter-a, exporter-b, loadgen]
+    ports: ["127.0.0.1:19090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./secrets:/certs:ro
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    depends_on: [prometheus]
+    ports: ["127.0.0.1:13000:3000"]
+    environment:
+      # Local-only lab credentials; Grafana is bound to 127.0.0.1.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      # Home: the dashboard users import, straight from deploy/grafana (not a lab copy).
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/shipped/backlog-drain.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ../../deploy/grafana/backlog-drain.json:/var/lib/grafana/shipped/backlog-drain.json:ro

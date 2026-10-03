@@ -1,0 +1,7 @@
+# consumer_group     topics (comma-separated)
+orders-processor     orders
+payments-service     payments
+inventory-sync       inventory
+clickstream          clicks
+audit-archiver       audit
+analytics            orders,clicks

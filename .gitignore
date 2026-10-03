@@ -1,0 +1,46 @@
+# `make test` fails if a required rule below is removed, or if a file that
+# should be ignored is committed. Add new generated-file patterns here, never in code.
+
+# Python and tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+
+# Secrets and keys: never committed (test certificates are generated at test time)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.truststore
+*.properties
+secrets/
+credentials*
+
+# Benchmark, test, and temporary output (.scratch/ holds throwaway local probes)
+.scratch/
+.bench/
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

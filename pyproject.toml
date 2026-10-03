@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]  # SPDX `license` string and `license-files` (PEP 639)
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "backlog-drain-exporter"
+version = "1.0.0"
+description = "Prometheus exporter for Kafka consumer-group backlog and drain time (Confluent Platform 7.9+)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "confluent-kafka==2.15.1",
+    "prometheus-client==0.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.1.1",
+    "pytest-timeout==2.4.0",
+    "hypothesis==6.168.1",
+    "ruff==0.16.8",
+    "mypy==2.3.1",
+]
+
+[project.scripts]
+backlog-drain-exporter = "backlog_drain_exporter.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "C90", "PL"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 40
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "PLR0913"]
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["confluent_kafka", "confluent_kafka.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+timeout = 60
+markers = ["integration: needs the local Kafka cluster (make up)"]

@@ -1,0 +1,56 @@
+# Local single-node Confluent Platform clusters for development and integration tests.
+# One profile per supported CP line: cp83 (default, :19092), cp79 (:19093), cp80 (:19094).
+x-kafka-env: &kafka-env
+  KAFKA_NODE_ID: "1"
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "3"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+
+x-healthcheck: &healthcheck
+  interval: 5s
+  timeout: 10s
+  retries: 24
+
+services:
+  cp83:
+    profiles: [cp83]
+    image: confluentinc/cp-kafka:8.3.0
+    ports: ["19092:19092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:19092
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19092"]
+
+  cp79:
+    profiles: [cp79]
+    image: confluentinc/cp-kafka:7.9.0
+    ports: ["19093:19093"]
+    environment:
+      <<: *kafka-env
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:19093,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:19093
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19093"]
+
+  cp80:
+    profiles: [cp80]
+    image: confluentinc/cp-kafka:8.0.0
+    ports: ["19094:19094"]
+    environment:
+      <<: *kafka-env
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:19094,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:19094
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19094"]

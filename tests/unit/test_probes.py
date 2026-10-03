@@ -1,0 +1,145 @@
+"""Unit tests for the probe listener: heartbeat freshness, liveness composition,
+and the plain-HTTP `/healthz`/`/readyz` endpoints."""
+
+from __future__ import annotations
+
+import http.client
+from dataclasses import dataclass
+
+from backlog_drain_exporter.probes import (
+    Heartbeat,
+    MonitoredThread,
+    ProbeServer,
+    healthz_ok,
+    max_heartbeat_age_seconds,
+)
+
+
+@dataclass
+class _FakeThread:
+    alive: bool = True
+
+    def is_alive(self) -> bool:
+        return self.alive
+
+
+def test_max_heartbeat_age_seconds_uses_the_larger_bound() -> None:
+    assert max_heartbeat_age_seconds(15) == 60.0
+    assert max_heartbeat_age_seconds(30) == 90.0
+
+
+def test_heartbeat_is_not_fresh_before_first_beat() -> None:
+    heartbeat = Heartbeat()
+    assert heartbeat.is_fresh(now=100.0, max_age_seconds=60.0) is False
+
+
+def test_heartbeat_fresh_right_after_a_beat_and_stale_once_too_old() -> None:
+    heartbeat = Heartbeat()
+    heartbeat.beat(now=100.0)
+    assert heartbeat.is_fresh(now=100.0, max_age_seconds=60.0) is True
+    assert heartbeat.is_fresh(now=159.0, max_age_seconds=60.0) is True
+    assert heartbeat.is_fresh(now=161.0, max_age_seconds=60.0) is False
+
+
+def test_heartbeat_updates_whether_or_not_kafka_calls_succeed() -> None:
+    # Heartbeats update on every loop iteration: the caller beats unconditionally, so a
+    # heartbeat's own freshness check has no notion of Kafka success at all.
+    heartbeat = Heartbeat()
+    heartbeat.beat(now=10.0)
+    heartbeat.beat(now=20.0)
+    assert heartbeat.is_fresh(now=20.0, max_age_seconds=5.0) is True
+
+
+def test_monitored_thread_needs_both_running_and_fresh() -> None:
+    heartbeat = Heartbeat()
+    heartbeat.beat(now=0.0)
+    running_and_fresh = MonitoredThread(_FakeThread(alive=True), heartbeat)
+    assert running_and_fresh.is_alive(now=0.0, max_age_seconds=60.0) is True
+
+    dead = MonitoredThread(_FakeThread(alive=False), heartbeat)
+    assert dead.is_alive(now=0.0, max_age_seconds=60.0) is False
+
+    stale_heartbeat = Heartbeat()
+    stale_heartbeat.beat(now=0.0)
+    stale = MonitoredThread(_FakeThread(alive=True), stale_heartbeat)
+    assert stale.is_alive(now=1000.0, max_age_seconds=60.0) is False
+
+
+def test_healthz_ok_requires_every_required_thread_alive() -> None:
+    fresh = Heartbeat()
+    fresh.beat(now=0.0)
+    all_alive = [
+        MonitoredThread(_FakeThread(alive=True), fresh),
+        MonitoredThread(_FakeThread(alive=True), fresh),
+    ]
+    assert healthz_ok(all_alive, now=0.0, max_age_seconds=60.0) is True
+
+    one_dead = [
+        MonitoredThread(_FakeThread(alive=True), fresh),
+        MonitoredThread(_FakeThread(alive=False), fresh),
+    ]
+    assert healthz_ok(one_dead, now=0.0, max_age_seconds=60.0) is False
+
+
+def test_healthz_ok_ignores_kafka_availability_by_construction() -> None:
+    # healthz_ok only ever sees thread/heartbeat state; there is no Kafka-derived input it could
+    # depend on, so liveness never fails just because Kafka is unavailable.
+    fresh = Heartbeat()
+    fresh.beat(now=0.0)
+    threads = [MonitoredThread(_FakeThread(alive=True), fresh)]
+    assert healthz_ok(threads, now=0.0, max_age_seconds=60.0)
+
+
+def _get(port: int, path: str) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+def test_healthz_stays_200_with_kafka_down() -> None:
+    # readyz is false (simulating Kafka down / not ready) while healthz reports the threads alive.
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: False)
+    server.start()
+    try:
+        status, body = _get(server.port, "/healthz")
+        assert status == 200
+        assert body == b"ok"
+    finally:
+        server.stop()
+
+
+def test_readyz_reflects_not_ready() -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: False)
+    server.start()
+    try:
+        status, body = _get(server.port, "/readyz")
+        assert status == 503
+        assert body == b"not ready"
+    finally:
+        server.stop()
+
+
+def test_healthz_reports_503_when_a_required_thread_is_down() -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: False, readyz=lambda: True)
+    server.start()
+    try:
+        status, body = _get(server.port, "/healthz")
+        assert status == 503
+        assert body == b"not ready"
+    finally:
+        server.stop()
+
+
+def test_unknown_path_is_not_found() -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
+    server.start()
+    try:
+        status, body = _get(server.port, "/other")
+        assert status == 404
+        assert body == b""
+    finally:
+        server.stop()

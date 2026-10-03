@@ -1,0 +1,196 @@
+"""Shared unit-test fixtures: openssl-generated mTLS test certs.
+
+Certs are generated at test time into `tmp_path`; nothing is committed.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import ssl
+import subprocess
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from confluent_kafka.admin import OffsetSpec
+
+_EARLIEST_SPEC = type(OffsetSpec.earliest())  # type: ignore[no-untyped-call]
+
+
+def _openssl(*args: str) -> None:
+    command = ["openssl", *args]
+    result = subprocess.run(  # noqa: S603 - fixed args, test-only cert generation
+        command, capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"openssl {' '.join(args)} failed: {result.stderr}")
+
+
+def make_ca(tmp_path: Path, name: str) -> tuple[Path, Path]:
+    key = tmp_path / f"{name}-ca-key.pem"
+    cert = tmp_path / f"{name}-ca-cert.pem"
+    _openssl("genrsa", "-out", str(key), "2048")
+    _openssl(
+        "req",
+        "-x509",
+        "-new",
+        "-key",
+        str(key),
+        "-days",
+        "2",
+        "-out",
+        str(cert),
+        "-subj",
+        f"/CN={name}-ca",
+    )
+    return cert, key
+
+
+def issue_cert(tmp_path: Path, name: str, ca_cert: Path, ca_key: Path) -> tuple[Path, Path]:
+    key = tmp_path / f"{name}-key.pem"
+    csr = tmp_path / f"{name}.csr"
+    cert = tmp_path / f"{name}-cert.pem"
+    ext = tmp_path / f"{name}-ext.cnf"
+    ext.write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
+    _openssl("genrsa", "-out", str(key), "2048")
+    _openssl("req", "-new", "-key", str(key), "-out", str(csr), "-subj", f"/CN={name}")
+    _openssl(
+        "x509",
+        "-req",
+        "-in",
+        str(csr),
+        "-CA",
+        str(ca_cert),
+        "-CAkey",
+        str(ca_key),
+        "-CAcreateserial",
+        "-days",
+        "2",
+        "-out",
+        str(cert),
+        "-extfile",
+        str(ext),
+    )
+    return cert, key
+
+
+@dataclass(frozen=True)
+class OffsetInfo:
+    offset: int
+
+
+class BarrierAdmin:
+    """Fake AdminClient for the barrier's `__consumer_offsets` `list_offsets()`, answered
+    from a source with `get_watermark_offsets(tp) -> (low, high)` (earliest spec -> low, else
+    high); requests for any other topic go to `app_admin` (the watermark phase). A source
+    exception fails every partition of that request, like a whole-request failure."""
+
+    def __init__(self, source: Any, app_admin: Any = None) -> None:
+        self.source = source
+        self.app_admin = app_admin
+        self.requests: list[tuple[list[int], dict[str, Any]]] = []  # (partitions, kwargs)
+
+    def list_offsets(self, requests: dict[Any, Any], **kwargs: Any) -> dict[Any, Future[Any]]:
+        if not any(tp.topic == "__consumer_offsets" for tp in requests):
+            return dict(self.app_admin.list_offsets(requests, **kwargs))
+        self.requests.append((sorted(tp.partition for tp in requests), kwargs))
+        answers: dict[Any, Future[Any]] = {}
+        for tp, spec in requests.items():
+            future: Future[Any] = Future()
+            try:
+                low, high = self.source.get_watermark_offsets(tp, timeout=-1, cached=False)
+            except Exception as exc:  # relayed to the caller through the future
+                future.set_exception(exc)
+            else:
+                future.set_result(OffsetInfo(low if isinstance(spec, _EARLIEST_SPEC) else high))
+            answers[tp] = future
+        return answers
+
+
+def touch_forward(path: Path) -> None:
+    """Bump mtime comfortably into the future so a same-instant rewrite is detected as changed."""
+    stamp = time.time() + 2.0
+    os.utime(path, (stamp, stamp))
+
+
+@dataclass(frozen=True)
+class Tls:
+    server_ca_cert: Path
+    server_cert: Path
+    server_key: Path
+    client_ca_cert: Path
+    client_cert: Path
+    client_key: Path
+    untrusted_ca_cert: Path
+    untrusted_client_cert: Path
+    untrusted_client_key: Path
+
+
+@pytest.fixture
+def tls(tmp_path: Path) -> Tls:
+    server_ca_cert, server_ca_key = make_ca(tmp_path, "server")
+    server_cert, server_key = issue_cert(tmp_path, "server", server_ca_cert, server_ca_key)
+    client_ca_cert, client_ca_key = make_ca(tmp_path, "client")
+    client_cert, client_key = issue_cert(tmp_path, "client", client_ca_cert, client_ca_key)
+    untrusted_ca_cert, untrusted_ca_key = make_ca(tmp_path, "untrusted")
+    untrusted_client_cert, untrusted_client_key = issue_cert(
+        tmp_path, "untrusted-client", untrusted_ca_cert, untrusted_ca_key
+    )
+    return Tls(
+        server_ca_cert=server_ca_cert,
+        server_cert=server_cert,
+        server_key=server_key,
+        client_ca_cert=client_ca_cert,
+        client_cert=client_cert,
+        client_key=client_key,
+        untrusted_ca_cert=untrusted_ca_cert,
+        untrusted_client_cert=untrusted_client_cert,
+        untrusted_client_key=untrusted_client_key,
+    )
+
+
+def client_context(
+    ca_cert: Path, client_cert: Path | None = None, client_key: Path | None = None
+) -> ssl.SSLContext:
+    """A `PROTOCOL_TLS_CLIENT` context trusting `ca_cert`, presenting a client cert if given."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=str(ca_cert))
+    if client_cert is not None and client_key is not None:
+        context.load_cert_chain(certfile=str(client_cert), keyfile=str(client_key))
+    return context
+
+
+def scrape(
+    port: int, context: ssl.SSLContext, path: str = "/metrics", timeout: float = 5.0
+) -> tuple[int, bytes]:
+    """A minimal raw-socket HTTPS GET, for asserting on the mTLS listener's response."""
+    with (
+        socket.create_connection(("127.0.0.1", port), timeout=timeout) as raw,
+        context.wrap_socket(raw, server_hostname="localhost") as tls_sock,
+    ):
+        tls_sock.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+        data = b""
+        while True:
+            chunk = tls_sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    header, _, body = data.partition(b"\r\n\r\n")
+    status = int(header.split(b"\r\n", 1)[0].split(b" ")[1])
+    return status, body
+
+
+def wait_for_port(port: int, timeout: float = 5.0) -> None:
+    """Poll until something is listening on `port`, for a server started on a background thread."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError(f"nothing listening on port {port} after {timeout}s")

@@ -1,0 +1,68 @@
+# verify: lint, types, unit tests. image: build the Linux amd64 image and
+# smoke-test it against a real broker. audit / scan: known CVEs in the pinned dependencies
+# and in the image, also weekly because new CVEs appear without code changes. The full
+# integration suite needs several clusters and runs locally (`make itest-all`).
+name: ci
+
+on:
+  push:
+    branches: [main]  # pull requests are covered by pull_request, so they don't run twice
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"  # Mondays 06:00 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make verify PY=python
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make audit PY=python
+
+  # Linux amd64: build the image and run it against a real single-broker cluster.
+  image:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make setup PY=python
+      - run: make up PROFILE=cp83
+      - run: .venv/bin/pytest -q -m integration tests/integration/test_image_smoke.py
+        env:
+          ITEST_PROFILE: cp83
+          ITEST_BOOTSTRAP: localhost:19092
+      - if: always()
+        run: make down PROFILE=cp83
+
+  # Weekly too: base-image fixes appear without code changes; a failure means rebuild.
+  scan:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make scan PY=python

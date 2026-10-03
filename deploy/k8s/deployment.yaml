@@ -1,0 +1,96 @@
+# Example Deployment. Step-by-step setup: deploy/k8s/README.md. One Deployment
+# per exporter instance (shards are separate Deployments with their own ConfigMap).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backlog-drain-exporter
+  labels:
+    app.kubernetes.io/name: backlog-drain-exporter
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backlog-drain-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backlog-drain-exporter
+    spec:
+      serviceAccountName: backlog-drain-exporter
+      # Kubernetes otherwise injects <SERVICE>_PORT-style variables for every Service in the
+      # namespace; a Service named "kafka" would inject KAFKA_*, which the exporter passes to
+      # librdkafka as (invalid) client properties.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: backlog-drain-exporter
+          # Your registry's copy of the image you built, pinned by digest (deploy/k8s/README.md).
+          image: REGISTRY/backlog-drain-exporter@sha256:DIGEST
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: metrics
+              containerPort: 9443
+            - name: probe
+              containerPort: 8080
+          # Both listeners bind the pod's own IP: the kubelet probes and Prometheus reach the
+          # pod there, and nothing listens on other interfaces (no 0.0.0.0).
+          env:
+            - name: METRICS_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: PROBE_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          envFrom:
+            - configMapRef:
+                name: backlog-drain-exporter-config
+            - secretRef:  # SASL settings as KAFKA_* variables; omit for plaintext clusters
+                name: backlog-drain-exporter-kafka-secret
+                optional: true
+          # Measured peak about 370 MB at the tested limits (README "Scaling and tuning"); raise with scale.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 768Mi
+          volumeMounts:
+            - name: metrics-tls
+              mountPath: /etc/backlog-drain-exporter/metrics-tls
+              readOnly: true
+            - name: kafka-tls
+              mountPath: /etc/backlog-drain-exporter/kafka-tls
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 20
+      volumes:
+        - name: metrics-tls
+          secret:
+            secretName: backlog-drain-exporter-metrics-tls
+        - name: kafka-tls  # Kafka CA/client certificates; optional for plaintext clusters
+          secret:
+            secretName: backlog-drain-exporter-kafka-tls
+            optional: true

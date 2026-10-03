@@ -1,0 +1,73 @@
+# Single-node CP 8.3 KRaft cluster with two SSL listeners: one server-auth-only (TLS) and one
+# requiring a client certificate (MTLS). A throwaway `certgen` service builds a fresh self-signed
+# CA plus server/client certificates on every `env-up` into ./secrets (gitignored, never
+# committed) before the broker starts.
+services:
+  certgen:
+    image: alpine:3.20
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        apk add --no-cache openssl >/dev/null
+        DIR=/etc/kafka/secrets
+        mkdir -p "$$DIR"
+
+        openssl genrsa -out "$$DIR/ca-key.pem" 2048
+        openssl req -x509 -new -key "$$DIR/ca-key.pem" -days 3 -out "$$DIR/ca-cert.pem" \
+          -subj "/CN=backlog-drain-exporter-test-ca"
+
+        openssl genrsa -out "$$DIR/server-key.pem" 2048
+        openssl req -new -key "$$DIR/server-key.pem" -out "$$DIR/server-req.pem" \
+          -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"
+        openssl x509 -req -in "$$DIR/server-req.pem" -CA "$$DIR/ca-cert.pem" \
+          -CAkey "$$DIR/ca-key.pem" -CAcreateserial -days 3 -copy_extensions copy \
+          -out "$$DIR/server-cert.pem"
+        cat "$$DIR/server-cert.pem" "$$DIR/server-key.pem" > "$$DIR/server.keystore.pem"
+
+        openssl genrsa -out "$$DIR/client-key.pem" 2048
+        openssl req -new -key "$$DIR/client-key.pem" -out "$$DIR/client-req.pem" \
+          -subj "/CN=backlog-drain-exporter-test-client"
+        openssl x509 -req -in "$$DIR/client-req.pem" -CA "$$DIR/ca-cert.pem" \
+          -CAkey "$$DIR/ca-key.pem" -CAcreateserial -days 3 -out "$$DIR/client-cert.pem"
+
+        printf 'security.protocol=SSL\nssl.truststore.type=PEM\nssl.truststore.location=/etc/kafka/secrets/ca-cert.pem\n' > "$$DIR/admin.properties"
+        chmod 644 "$$DIR"/*
+    volumes:
+      - ./secrets:/etc/kafka/secrets
+
+  tls:
+    image: confluentinc/cp-kafka:8.3.0
+    depends_on:
+      certgen:
+        condition: service_completed_successfully
+    ports: ["19101:19101", "19102:19102"]
+    volumes:
+      - ./secrets:/etc/kafka/secrets
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,TLS:SSL,MTLS:SSL
+      KAFKA_LISTENERS: TLS://0.0.0.0:19101,MTLS://0.0.0.0:19102,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: TLS://localhost:19101,MTLS://localhost:19102
+      KAFKA_INTER_BROKER_LISTENER_NAME: TLS
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/server.keystore.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/ca-cert.pem
+      KAFKA_LISTENER_NAME_TLS_SSL_CLIENT_AUTH: none
+      KAFKA_LISTENER_NAME_MTLS_SSL_CLIENT_AUTH: required
+    healthcheck:
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19101",
+             "--command-config", "/etc/kafka/secrets/admin.properties"]

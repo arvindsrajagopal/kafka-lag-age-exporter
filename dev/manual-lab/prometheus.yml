@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: backlog-drain-exporter
+    scheme: https
+    tls_config:
+      ca_file: /certs/ca.pem
+      cert_file: /certs/prometheus.pem
+      key_file: /certs/prometheus-key.pem
+      server_name: exporter  # both shards serve the same metrics certificate
+    static_configs:
+      - targets: ["exporter-a:9443", "exporter-b:9443"]
+
+  - job_name: loadgen
+    static_configs:
+      - targets: ["loadgen:8099"]

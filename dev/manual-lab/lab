@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# Manual test lab control: ./lab help. Every action is annotated on the Grafana dashboard.
+set -euo pipefail
+set -f  # no globbing: ACL arguments contain a literal '*' topic
+cd "$(dirname "$0")"
+LAB=$(pwd)
+ROOT=$(cd ../.. && pwd)
+COMPOSE=(docker compose -f "$LAB/docker-compose.yml")
+API=http://127.0.0.1:18099
+GRAFANA=http://127.0.0.1:13000
+SHARDS=(a b)  # exporter-a, exporter-b: disjoint GROUP_ALLOWLISTs (docker-compose.yml)
+probe() { case "$1" in a) echo http://127.0.0.1:18080 ;; b) echo http://127.0.0.1:18081 ;; esac; }
+TOOLS_BOOTSTRAP=broker1:9092
+
+die() { echo "lab: $*" >&2; exit 1; }
+name_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid name '$1'"; }
+num_ok() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "expected a number, got '$1'"; }
+
+annotate() {  # best effort: a marker at "now" on the shipped dashboard (and, by tag, Lab load)
+  local body  # built by json.dumps, so any text is escaped correctly
+  if ! body=$("$ROOT/.venv/bin/python" -c 'import json, sys
+print(json.dumps({"dashboardUID": "kafka-backlog-drain", "tags": ["lab"], "text": sys.argv[1]}))' "$*"); then
+    echo "done: $* (no dashboard marker: run 'make setup' for .venv)"; return 0
+  fi
+  curl -s -m 3 -u admin:admin -H 'Content-Type: application/json' -X POST "$GRAFANA/api/annotations" \
+    -d "$body" >/dev/null 2>&1 || true
+  echo "done: $*"
+}
+
+shards() {  # shards [a|b]: the named shard, or both
+  case "${1:-}" in
+    "") echo "${SHARDS[@]}" ;;
+    a|b) echo "$1" ;;
+    *) die "unknown shard '$1' (a | b)" ;;
+  esac
+}
+
+control() {  # control <kind> <action> <target> [value]
+  local body="{\"kind\":\"$1\",\"action\":\"$2\",\"target\":\"$3\""
+  [[ $# -ge 4 ]] && body+=",\"value\":\"$4\""
+  body+="}"
+  local out
+  out=$(curl -s -m 5 -X POST "$API/control" -H 'Content-Type: application/json' -d "$body") \
+    || die "load generator not reachable at $API (is the lab up?)"
+  [[ "$out" == *'"result"'* ]] || die "${out:-no response}"
+}
+
+tools() { "${COMPOSE[@]}" exec -T tools "$@"; }
+
+acl_args() {
+  case "$1" in
+    exporter-offsets) echo "--allow-principal User:exporter --operation Read --topic __consumer_offsets" ;;
+    # One prefixed binding for every shard's MONITORING_GROUP_ID (README "Scaling and tuning").
+    exporter-group)   echo "--allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group backlog-drain-exporter-lab-" ;;
+    exporter-topics)  echo "--allow-principal User:exporter --operation Describe --topic *" ;;
+    *) die "unknown ACL '$1' (exporter-offsets | exporter-group | exporter-topics)" ;;
+  esac
+}
+
+ready() { [[ "$(curl -s -m 2 "$(probe "$1")/readyz" || true)" == "ok" ]]; }
+
+wait_ready() {
+  echo -n "waiting for both exporter shards to become ready (bootstrap + first cycles)"
+  for _ in $(seq 1 120); do
+    if ready a && ready b; then echo " ready"; return 0; fi
+    echo -n "."; sleep 5
+  done
+  echo; die "exporter shards not ready after 10 min; see: ./lab exporter logs"
+}
+
+urls() {
+  cat <<EOF
+Grafana dashboards http://127.0.0.1:13000   (home: the shipped dashboard; also "Lab load";
+                                             anonymous view; admin/admin to edit)
+Prometheus         http://127.0.0.1:19090
+Exporter /metrics  https://127.0.0.1:19443/metrics (shard a)  :19444 (shard b)  (mTLS)
+Exporter probes    http://127.0.0.1:18080/readyz (shard a)  :18081 (shard b); also /healthz
+Load control API   http://127.0.0.1:18099/status
+Kafka (host)       localhost:29092,29093,29094  (mTLS; certs in dev/manual-lab/secrets/)
+EOF
+}
+
+help() {
+  cat <<'EOF'
+Usage: ./lab <command>. Targets are a topic/group name or "all". Expected dashboard effect in [ ].
+
+Lifecycle
+  up | down | reset            start (builds the image) | stop | stop and delete certificates
+  clean                        wipe dashboard history and annotations; cluster and load keep running
+  status                       producer/consumer settings, readiness of both exporter shards
+  urls                         where everything is
+  verify [shard-down]          check the two shards and every shipped-dashboard query against
+                               live Prometheus data (see verify.py); shard-down: stop shard b,
+                               check the dashboard flags it, restart it, then verify again
+
+Producer (per topic)
+  producer rate <topic|all> <n>     records/s                    [lag grows if above consume rate]
+  producer stop|start <topic|all>   stop | restore default rate  [lag stops growing; drain time falls]
+  producer burst <topic> <n>        one-off n records at full speed (CP perf tool)  [lag spike, then drains]
+
+Consumer (per group)
+  consumer rate <group|all> <n|max> processing records/s       [slow: large drain time; a week or more shows as "≥ 1 week"]
+  consumer pause|resume <group|all> stop / restart processing  [pause: drain time +Inf within ~60 s, state ok]
+  consumer commits on|off <group|all> keep consuming, stop committing  [+Inf, same as stopped]
+  consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: state reset, lag jumps]
+
+Cross-check
+  describe <group>                   Kafka's own committed offsets and lag for a group (kafka-consumer-groups)
+
+Perf tools (CP)
+  perf producer <topic> <records> [throughput]   kafka-producer-perf-test
+  perf consumer <topic> <messages>               kafka-consumer-perf-test (group perf-consumer)
+
+Failures
+  broker stop|start <1|2|3>    take one broker down         [its partitions may go unavailable briefly]
+  acl revoke|restore <exporter-offsets|exporter-group|exporter-topics>
+                               [revoke: auth errors, exporter not ready; restore: recovers]
+  exporter restart|stop|start|logs [a|b]   both shards, or one
+                               [restart: bootstrap replay, then warmup ~60 s before drain times;
+                                stop one: the dashboard's Exporter panel shows Not ready]
+
+Security
+  scrape good|nocert|untrusted  scrape shard a's /metrics with the Prometheus cert | none | a self-signed cert
+                               [good: 200; nocert/untrusted: TLS handshake rejected]
+  certs rotate                 reissue the /metrics server cert  [picked up within ~15 s, no restart]
+EOF
+}
+
+cmd=${1:-help}; shift || true
+case "$cmd" in
+  up)
+    (cd "$ROOT" && make -s image)
+    "${COMPOSE[@]}" up -d
+    wait_ready
+    annotate "lab up"
+    urls ;;
+  clean)  # Prometheus and Grafana keep no volumes: recreating them wipes history and annotations
+    # --no-deps: recreate only these two; the exporters and load keep running (no replay)
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps prometheus grafana
+    echo -n "waiting for Grafana"
+    for _ in $(seq 1 30); do curl -s -m 2 "$GRAFANA/api/health" >/dev/null && break; echo -n "."; sleep 2; done
+    echo; annotate "clean start" ;;
+  down) "${COMPOSE[@]}" down -v --remove-orphans ;;
+  reset) "${COMPOSE[@]}" down -v --remove-orphans; rm -rf "$LAB/secrets"; echo "certificates deleted" ;;
+  status)
+    curl -s -m 5 "$API/status" || die "load generator not reachable (is the lab up?)"
+    echo
+    for s in "${SHARDS[@]}"; do
+      echo "exporter-$s readyz: $(curl -s -m 2 "$(probe "$s")/readyz" || echo unreachable)"
+    done ;;
+  urls) urls ;;
+  verify)
+    case "${1:-}" in
+      "") "$ROOT/.venv/bin/python" "$LAB/verify.py" ;;
+      shard-down)  # stop shard b, check the dashboard flags it, then bring it back and re-check
+        "${COMPOSE[@]}" stop exporter-b; annotate "verify: exporter-b stopped"
+        sleep 15  # three 5 s scrapes
+        rc=0; "$ROOT/.venv/bin/python" "$LAB/verify.py" --expect-shard-down b || rc=$?
+        "${COMPOSE[@]}" start exporter-b; annotate "verify: exporter-b started"
+        wait_ready; sleep 15
+        "$ROOT/.venv/bin/python" "$LAB/verify.py" || rc=1
+        exit "$rc" ;;
+      *) die "verify [shard-down]" ;;
+    esac ;;
+  producer)
+    action=${1:-}; target=${2:-}; name_ok "$target"
+    case "$action" in
+      rate) num_ok "${3:-}"; control producer rate "$target" "$3"; annotate "producer $target rate $3/s" ;;
+      stop|start) control producer "$action" "$target"; annotate "producer $target $action" ;;
+      burst)
+        num_ok "${3:-}"
+        tools kafka-producer-perf-test --topic "$target" --num-records "$3" --record-size 200 \
+          --throughput -1 --producer-props bootstrap.servers="$TOOLS_BOOTSTRAP" \
+          --producer.config /secrets/producer.properties
+        annotate "producer $target burst $3" ;;
+      *) die "producer rate|stop|start|burst" ;;
+    esac ;;
+  consumer)
+    action=${1:-}; target=${2:-}
+    case "$action" in
+      rate) name_ok "$target"; [[ "${3:-}" == max ]] || num_ok "${3:-}"
+            control consumer rate "$target" "$3"; annotate "consumer $target rate $3" ;;
+      pause|resume) name_ok "$target"; control consumer "$action" "$target"; annotate "consumer $target $action" ;;
+      commits) mode=$target; target=${3:-}; name_ok "$target"
+               [[ "$mode" == on || "$mode" == off ]] || die "consumer commits on|off <group|all>"
+               control consumer commits "$target" "$mode"; annotate "consumer $target commits $mode" ;;
+      reset) name_ok "$target"; [[ "${3:-}" == earliest || "${3:-}" == latest ]] || die "reset <group> earliest|latest"
+             control consumer reset "$target" "$3"; annotate "consumer $target reset $3" ;;
+      *) die "consumer rate|pause|resume|commits|reset" ;;
+    esac ;;
+  perf)
+    what=${1:-}; topic=${2:-}; name_ok "$topic"
+    case "$what" in
+      producer) num_ok "${3:-}"; tput=${4:--1}
+        annotate "perf producer $topic $3 records"
+        tools kafka-producer-perf-test --topic "$topic" --num-records "$3" --record-size 200 \
+          --throughput "$tput" --producer-props bootstrap.servers="$TOOLS_BOOTSTRAP" \
+          --producer.config /secrets/producer.properties ;;
+      consumer) num_ok "${3:-}"
+        annotate "perf consumer $topic $3 messages"
+        tools kafka-consumer-perf-test --bootstrap-server "$TOOLS_BOOTSTRAP" --topic "$topic" \
+          --messages "$3" --group perf-consumer --consumer.config /secrets/consumer.properties ;;
+      *) die "perf producer|consumer" ;;
+    esac ;;
+  describe)  # Kafka's own view of a group's committed offsets and lag, to cross-check the exporter
+    name_ok "${1:-}"
+    tools kafka-consumer-groups --bootstrap-server "$TOOLS_BOOTSTRAP" \
+      --command-config /secrets/admin.properties --describe --group "$1" 2>/dev/null ;;
+  broker)
+    action=${1:-}; id=${2:-}
+    [[ "$id" =~ ^[123]$ ]] || die "broker stop|start <1|2|3>"
+    case "$action" in
+      stop|start) "${COMPOSE[@]}" "$action" "broker$id"; annotate "broker $id $action" ;;
+      *) die "broker stop|start <1|2|3>" ;;
+    esac ;;
+  acl)
+    action=${1:-}; which=${2:-}; args=$(acl_args "$which")
+    case "$action" in
+      revoke) # shellcheck disable=SC2086
+        tools kafka-acls --bootstrap-server "$TOOLS_BOOTSTRAP" --command-config /secrets/admin.properties \
+          --remove --force $args >/dev/null
+        annotate "acl revoke $which" ;;
+      restore) # shellcheck disable=SC2086
+        tools kafka-acls --bootstrap-server "$TOOLS_BOOTSTRAP" --command-config /secrets/admin.properties \
+          --add $args >/dev/null
+        annotate "acl restore $which" ;;
+      *) die "acl revoke|restore <name>" ;;
+    esac ;;
+  exporter)
+    action=${1:-}; services=()
+    for s in $(shards "${2:-}"); do services+=("exporter-$s"); done
+    case "$action" in
+      restart|stop|start) "${COMPOSE[@]}" "$action" "${services[@]}"
+                          annotate "${services[*]} $action" ;;
+      logs) "${COMPOSE[@]}" logs --tail 60 "${services[@]}" ;;
+      *) die "exporter restart|stop|start|logs [a|b]" ;;
+    esac ;;
+  scrape)
+    url=https://localhost:19443/metrics; ca="$LAB/secrets/ca.pem"
+    case "${1:-}" in
+      good) curl -s -o /dev/null -w "HTTP %{http_code}\n" --cacert "$ca" \
+              --cert "$LAB/secrets/prometheus.pem" --key "$LAB/secrets/prometheus-key.pem" "$url" ;;
+      nocert) curl -s -o /dev/null -w "HTTP %{http_code}\n" --cacert "$ca" "$url" \
+              || echo "rejected (no client certificate), as expected" ;;
+      untrusted)
+        tmp=$(mktemp -d)
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k" -out "$tmp/c" -days 1 \
+          -subj "/CN=intruder" 2>/dev/null
+        curl -s -o /dev/null -w "HTTP %{http_code}\n" --cacert "$ca" --cert "$tmp/c" --key "$tmp/k" "$url" \
+          || echo "rejected (untrusted client certificate), as expected"
+        rm -rf "$tmp" ;;
+      *) die "scrape good|nocert|untrusted" ;;
+    esac ;;
+  certs)
+    [[ "${1:-}" == rotate ]] || die "certs rotate"
+    ROTATE_METRICS=1 "${COMPOSE[@]}" run --rm certgen
+    annotate "metrics certificate rotated" ;;
+  help|-h|--help) help ;;
+  *) die "unknown command '$cmd' (./lab help)" ;;
+esac

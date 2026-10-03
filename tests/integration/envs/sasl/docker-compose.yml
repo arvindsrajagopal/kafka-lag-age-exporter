@@ -1,0 +1,38 @@
+# Single-node CP 8.3 KRaft cluster with SASL PLAIN and SCRAM-SHA-256 both enabled on one
+# SASL_PLAINTEXT listener, plus a second plain PLAINTEXT listener for test setup only (no
+# authorizer is configured, so any authenticated client already has full access).
+services:
+  sasl:
+    image: confluentinc/cp-kafka:8.3.0
+    ports: ["19105:19105", "19106:19106"]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: >-
+        CONTROLLER:PLAINTEXT,SASL:SASL_PLAINTEXT,SETUP:PLAINTEXT
+      KAFKA_LISTENERS: >-
+        SASL://0.0.0.0:19105,SETUP://0.0.0.0:19106,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: SASL://localhost:19105,SETUP://localhost:19106
+      KAFKA_INTER_BROKER_LISTENER_NAME: SETUP
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN,SCRAM-SHA-256
+      KAFKA_LISTENER_NAME_SASL_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin"
+        password="admin-secret"
+        user_admin="admin-secret"
+        user_exporter="exporter-secret";
+      KAFKA_LISTENER_NAME_SASL_SCRAM-SHA-256_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.scram.ScramLoginModule required;
+    healthcheck:
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19106"]

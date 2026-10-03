@@ -1,0 +1,30 @@
+# Example ConfigMap: non-secret settings, loaded as environment variables.
+# Every key and default: README.md "Configuration". METRICS_HOST and
+# PROBE_HOST come from the pod IP in deployment.yaml; do not set them here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backlog-drain-exporter-config
+  labels:
+    app.kubernetes.io/name: backlog-drain-exporter
+data:
+  CLUSTER_NAME: "my-cluster"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092"
+  # Files from Secret backlog-drain-exporter-metrics-tls, mounted by deployment.yaml.
+  METRICS_TLS_CERT_FILE: "/etc/backlog-drain-exporter/metrics-tls/tls.crt"
+  METRICS_TLS_KEY_FILE: "/etc/backlog-drain-exporter/metrics-tls/tls.key"
+  METRICS_CLIENT_CA_FILE: "/etc/backlog-drain-exporter/metrics-tls/ca.crt"
+  # Kafka over TLS: uncomment, and create Secret backlog-drain-exporter-kafka-tls.
+  # KAFKA_SECURITY_PROTOCOL: "SSL"
+  # KAFKA_SSL_CA_LOCATION: "/etc/backlog-drain-exporter/kafka-tls/ca.crt"
+  # KAFKA_SSL_CERTIFICATE_LOCATION: "/etc/backlog-drain-exporter/kafka-tls/tls.crt"  # mTLS
+  # KAFKA_SSL_KEY_LOCATION: "/etc/backlog-drain-exporter/kafka-tls/tls.key"          # mTLS
+  # SASL: set the mechanism here; put the username and password in Secret
+  # backlog-drain-exporter-kafka-secret as KAFKA_SASL_USERNAME / KAFKA_SASL_PASSWORD.
+  # KAFKA_SECURITY_PROTOCOL: "SASL_SSL"
+  # KAFKA_SASL_MECHANISM: "SCRAM-SHA-512"
+  # Sharding (README "Scaling and tuning"): one ConfigMap per instance, each with its own filter,
+  # MONITORING_GROUP_ID and client id.
+  # GROUP_ALLOWLIST: "orders-.*"
+  # MONITORING_GROUP_ID: "backlog-drain-exporter-my-cluster-shard-1"
+  # KAFKA_CLIENT_ID: "backlog-drain-exporter-shard-1"

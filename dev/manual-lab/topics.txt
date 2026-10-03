@@ -1,0 +1,6 @@
+# topic       partitions  default_produce_rate_per_second
+orders        12          200
+payments      6           100
+inventory     6           50
+clicks        24          500
+audit         6           20

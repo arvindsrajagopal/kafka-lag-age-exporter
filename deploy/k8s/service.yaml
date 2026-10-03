@@ -1,0 +1,17 @@
+# Example Service: exposes both listeners for in-cluster scraping and probing.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backlog-drain-exporter
+  labels:
+    app.kubernetes.io/name: backlog-drain-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: backlog-drain-exporter
+  ports:
+    - name: metrics
+      port: 9443
+      targetPort: metrics
+    - name: probe
+      port: 8080
+      targetPort: probe

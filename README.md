@@ -1,0 +1,388 @@
+# Backlog Drain Exporter
+
+A Prometheus exporter that reports, for every Kafka consumer group, how far behind it is and
+how long it will take to catch up, per `(consumer_group, topic, partition)`:
+
+```
+kafka_backlog_drain_offset_lag{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 1200.0
+kafka_backlog_drain_time_seconds{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 30.0
+```
+
+Drain time is the backlog divided by the rate at which the group has committed progress over
+the last 60 s. The exporter is read-only: it learns committed offsets by replaying Kafka's
+internal `__consumer_offsets` topic, asks brokers only for high watermarks, never joins a
+group, never commits, and never reads application records. How it works, with diagrams and
+every timeout: [`docs/design.md`](docs/design.md).
+
+**Contents:** [Support](#support-and-affiliation) · [Requirements](#requirements) ·
+[Before you deploy](#before-you-deploy) · [Try it locally](#1-try-it-locally) ·
+[Docker](#2-docker-against-your-cluster) · [Kubernetes](#3-kubernetes) ·
+[Linux systemd](#4-linux-with-systemd) · [macOS](#5-macos-direct-install) ·
+[Development](#6-development) · [Configuration](#configuration) ·
+[Prometheus and probes](#prometheus-and-probes) · [Metrics](#metrics) ·
+[Scaling](#scaling-and-tuning) · [Troubleshooting](#troubleshooting) ·
+[Limitations](#known-limitations)
+
+## Support and affiliation
+An independent, personal open-source project: not affiliated with, endorsed by, or supported by
+Confluent, Inc. or the Apache Software Foundation. Support is best effort through GitHub
+issues, with no SLA; report security issues privately as described in `SECURITY.md`. Test it
+in your environment, build and scan your own image (`make audit`, `make scan`), and keep it up
+to date. Problems with your Kafka cluster or the client library go to their usual channels.
+Confluent, Confluent Platform, Apache Kafka, and Kafka are trademarks of their respective
+owners, used here only to describe compatibility.
+
+## Requirements
+| Item | Supported |
+|---|---|
+| Kafka | Confluent Platform 7.9 – 8.3 (Apache Kafka 3.9 / 4.x brokers) |
+| Runtime | Python 3.14 with `confluent-kafka` 2.15.1 (librdkafka 2.15.1), or the container image |
+| Container | Docker (Desktop, or Engine with BuildKit); tested on macOS arm64, and the `linux/amd64` image |
+| Kubernetes | Tested on kind, Kubernetes 1.36. OpenShift is not tested (see [Kubernetes](#3-kubernetes)) |
+| Direct install | Linux x86_64 / aarch64 with glibc 2.28+ (RHEL 8+, Debian 10+, Ubuntu 20.04+); macOS 13+ on Apple Silicon |
+| Not supported directly | Windows, Intel Macs, Alpine and other musl Linux: use the container |
+
+## Before you deploy
+Every path except [Try it locally](#1-try-it-locally) needs these three things.
+
+**1. A Kafka principal with these ACLs** (nothing more):
+
+| Resource | Operation | Why |
+|---|---|---|
+| Topic `__consumer_offsets` | `Read` | Replays committed offsets |
+| Group `MONITORING_GROUP_ID` (literal; default `backlog-drain-exporter-<CLUSTER_NAME>`) | `Describe` | librdkafka looks up its coordinator; the exporter never commits |
+| Every monitored application topic (literal, prefixed or `*`) | `Describe` | High-watermark (ListOffsets) and metadata requests |
+
+With RBAC, grant `DeveloperRead` on the same resources (no predefined role grants `Describe`
+alone; the extra `Read` is never used). Read access to `__consumer_offsets` reveals every
+group, topic and committed offset on the cluster: scope the principal accordingly.
+
+**2. Certificates for `/metrics`.** `/metrics` is served only over mutual TLS: a server
+certificate for the exporter, and a client certificate for Prometheus signed by a CA the
+exporter trusts. Use your organisation's PKI in production. For a test setup (OpenSSL 3;
+on macOS `brew install openssl@3`), one private CA can sign both. `subjectAltName` must list every name or IP Prometheus
+connects to: add yours (e.g. `,DNS:exporter.example.internal,IP:10.0.0.5`) to the one below:
+
+```bash
+mkdir -m 700 -p ~/backlog-drain-certs && cd ~/backlog-drain-certs
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=exporter-test-ca" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -keyout ca.key -out ca.crt
+openssl req -newkey rsa:2048 -nodes -subj "/CN=backlog-drain-exporter" -keyout server.key -out server.csr
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out server.crt \
+  -extfile <(printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid,issuer\n")
+openssl req -newkey rsa:2048 -nodes -subj "/CN=prometheus" -keyout client.key -out client.csr
+openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out client.crt \
+  -extfile <(printf "extendedKeyUsage=clientAuth\nauthorityKeyIdentifier=keyid,issuer\n")
+cd -
+```
+
+The exporter gets only `server.crt`, `server.key` and `ca.crt`; Prometheus gets `client.crt`,
+`client.key` and `ca.crt`. `ca.key` signs certificates the exporter trusts: keep it offline,
+and keep every key out of images and repositories.
+
+**3. Network placement.** Both listeners need an explicit bind address (`METRICS_HOST`,
+`PROBE_HOST`); bind a private interface and never expose `/metrics` publicly.
+
+## 1. Try it locally
+The demo lab starts a 3-broker CP 8.3 cluster (mTLS, ACLs), a load generator, two exporter
+shards, Prometheus and Grafana with the shipped dashboard. Needs Docker, `make`, `git`,
+`openssl`, Python 3.14.
+
+```bash
+git clone https://github.com/arvindsrajagopal/backlog-drain-exporter.git && cd backlog-drain-exporter
+make setup                       # Python environment for the lab's helper scripts
+make lab-up                      # builds the image, waits until both exporters are ready
+open http://127.0.0.1:13000      # Grafana (Linux: xdg-open); dashboard "Kafka consumer backlog drain time"
+dev/manual-lab/lab help          # change the load and watch the dashboard react
+make lab-down                    # stop and delete the lab
+```
+
+Confirm: `dev/manual-lab/lab verify` checks both shards and every dashboard query.
+More scenarios: [`dev/manual-lab/README.md`](dev/manual-lab/README.md).
+
+## 2. Docker against your cluster
+Prerequisites: [Before you deploy](#before-you-deploy), Docker, `make`, `git`, `curl`, and a
+clone of this repository (commands run from its root).
+
+1. Build the image and check it for known CVEs (`make scan` builds it first; add
+   `IMAGE_PLATFORM=linux/amd64` when the host that runs it has a different CPU):
+   ```bash
+   make scan
+   ```
+2. Write the settings to `~/backlog-drain-certs/exporter.env`, outside the clone so the password
+   is never committed (`chmod 600` it; see [Configuration](#configuration)).
+   Kafka settings are `KAFKA_` plus the librdkafka property in upper case with `_` for `.`:
+   ```bash
+   CLUSTER_NAME=prod
+   KAFKA_BOOTSTRAP_SERVERS=broker1:9093,broker2:9093
+   KAFKA_SECURITY_PROTOCOL=SASL_SSL
+   KAFKA_SASL_MECHANISM=SCRAM-SHA-512
+   KAFKA_SASL_USERNAME=backlog-drain-exporter
+   KAFKA_SASL_PASSWORD=...
+   KAFKA_SSL_CA_LOCATION=/etc/backlog-drain-exporter/kafka-tls/ca.crt
+   METRICS_HOST=0.0.0.0
+   PROBE_HOST=0.0.0.0
+   METRICS_TLS_CERT_FILE=/etc/backlog-drain-exporter/metrics-tls/server.crt
+   METRICS_TLS_KEY_FILE=/etc/backlog-drain-exporter/metrics-tls/server.key
+   METRICS_CLIENT_CA_FILE=/etc/backlog-drain-exporter/metrics-tls/ca.crt
+   ```
+   `0.0.0.0` is the container's own interface; `-p` in step 4 decides what the host exposes.
+   `docker inspect` shows these values: to keep the password out of it, put the Kafka settings
+   in a librdkafka `key=value` file mounted read-only and set `KAFKA_PROPERTIES_FILE` instead.
+3. Put only the exporter's three certificate files in their own directory. The container runs as
+   uid 10001; on Linux the mount keeps host owners and modes, so give that uid read access:
+   ```bash
+   sudo install -d -m 0750 -o root -g 10001 /etc/backlog-drain-exporter/metrics-tls
+   sudo install -m 0640 -o root -g 10001 ~/backlog-drain-certs/{server.crt,server.key,ca.crt} \
+     /etc/backlog-drain-exporter/metrics-tls/
+   ```
+   Docker Desktop on macOS needs no ownership change: `mkdir -m 700 ~/backlog-drain-exporter-tls`,
+   copy the three files there, and mount that directory in step 4.
+4. Run it, mounting the directory read-only (if Kafka uses TLS, also mount the directory holding
+   its CA, named `ca.crt`: `-v /path/to/kafka-ca-dir:/etc/backlog-drain-exporter/kafka-tls:ro`). Replace
+   `127.0.0.1` in `-p` with the private address Prometheus scrapes:
+   ```bash
+   docker run -d --name backlog-drain-exporter --read-only --env-file ~/backlog-drain-certs/exporter.env \
+     -v /etc/backlog-drain-exporter/metrics-tls:/etc/backlog-drain-exporter/metrics-tls:ro \
+     -p 127.0.0.1:9443:9443 -p 127.0.0.1:8080:8080 backlog-drain-exporter:dev
+   ```
+5. Confirm (from the host; the first `ok` may take seconds while it replays). If you changed
+   `127.0.0.1` in `-p`, use that address here; it must be in the server certificate's
+   `subjectAltName`:
+   ```bash
+   curl -s http://127.0.0.1:8080/readyz        # ok
+   curl -s --cacert ~/backlog-drain-certs/ca.crt --cert ~/backlog-drain-certs/client.crt \
+     --key ~/backlog-drain-certs/client.key https://localhost:9443/metrics | grep offset_lag
+   ```
+
+Common problems: `docker logs backlog-drain-exporter` shows JSON log lines. Exit
+code 2 means invalid configuration and names the setting; `/readyz` staying `not ready` with
+`error_class` `auth` means a missing ACL; `connectivity` means brokers unreachable (check
+advertised listeners resolve from inside the container).
+
+## 3. Kubernetes
+Step-by-step guide: [`deploy/k8s/README.md`](deploy/k8s/README.md): build and push the image,
+certificates, Secrets, ConfigMap, apply, verify. Plain manifests, no operator needed: one
+Deployment with `replicas: 1` and `strategy: Recreate` (never more replicas; shard instead),
+non-root, read-only root filesystem, and an optional Prometheus Operator ServiceMonitor.
+
+OpenShift is not tested: its default `restricted-v2` SCC assigns a UID from the namespace's range
+and rejects the example's fixed `runAsUser: 10001`, so adapt the security context there. For a
+Kafka cluster run by CFK, CFK 3.3.x covers CP 7.9 – 8.3; the exporter needs no CFK CRDs.
+
+## 4. Linux with systemd
+Prerequisites: [Before you deploy](#before-you-deploy), a system-wide Python 3.14 (a
+distribution package, not one under `/home`: the unit sets `ProtectHome=true`), root access,
+and a clone of this repository (commands run from its root):
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin exporter
+sudo python3.14 -m venv /opt/backlog-drain-exporter/venv
+sudo /opt/backlog-drain-exporter/venv/bin/pip install .
+sudo install -d -m 0750 -o root -g exporter /etc/backlog-drain-exporter \
+  /etc/backlog-drain-exporter/metrics-tls /etc/backlog-drain-exporter/kafka-tls
+sudo install -m 0640 -o root -g exporter ~/backlog-drain-certs/{server.crt,server.key,ca.crt} \
+  /etc/backlog-drain-exporter/metrics-tls/
+sudo install -m 0640 -o root -g exporter kafka-ca.crt /etc/backlog-drain-exporter/kafka-tls/ca.crt  # if Kafka uses TLS
+sudo install -m 0640 -o root -g exporter ~/backlog-drain-certs/exporter.env /etc/backlog-drain-exporter/
+sudo install -m 0644 deploy/systemd/backlog-drain-exporter.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now backlog-drain-exporter
+```
+
+`exporter.env` is the file from [Docker](#2-docker-against-your-cluster) step 2, with
+`METRICS_HOST`/`PROBE_HOST` set to the host's private address. Confirm with
+`systemctl status backlog-drain-exporter` and the two `curl` commands from Docker step 5, using
+that address (it must be in the server certificate's `subjectAltName`). Logs: `journalctl -u backlog-drain-exporter`. The unit's hardening and the file
+layout: [`deploy/systemd/README.md`](deploy/systemd/README.md).
+
+## 5. macOS direct install
+For Apple Silicon (Intel Macs: use Docker). Prerequisites: `brew install python@3.14`, and a
+clone of this repository (commands run from its root).
+
+```bash
+python3.14 -m venv .venv && .venv/bin/pip install .
+set -a && source ~/backlog-drain-certs/exporter.env && set +a
+.venv/bin/backlog-drain-exporter
+```
+
+Use the `exporter.env` from [Docker](#2-docker-against-your-cluster) step 2 with
+`METRICS_HOST=127.0.0.1`, `PROBE_HOST=127.0.0.1`, and the certificate paths pointing at
+`~/backlog-drain-certs`. `source` runs the file through the shell: single-quote values that
+contain `$` or spaces. Confirm with the two `curl` commands from Docker step 5. Stop it with
+`pkill -TERM -f bin/backlog-drain-exporter`: SIGTERM shuts down cleanly with exit code 0.
+
+## 6. Development
+Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make help` lists
+every target.
+
+| Command | What it does |
+|---|---|
+| `make setup` | Creates `.venv` with the pinned dependencies |
+| `make verify` | Lint, `mypy --strict`, unit tests; run before every commit |
+| `make up PROFILE=cp83` / `make down PROFILE=cp83` | Local single-broker cluster at `localhost:19092` (`cp80` :19094, `cp79` :19093) |
+| `make itest PROFILE=cp83` | Integration tests against that cluster |
+| `make itest-all` | Integration tests on every CP version (starts and stops each) |
+| `make env-up ENV=tls`, `make itest-env ENV=tls`, `make env-down ENV=tls` | Suites for `tls`, `sasl`, `authorizer` (and `bench3`, the scale bench) |
+| `make image`, `make scan`, `make audit` | Image build (`:dev`, plus `:<version>-<git revision>` from a clean commit, stamped into `build_info`) and known-CVE checks (need internet) |
+| `make lab-up` / `make lab-down` | The demo lab from [Try it locally](#1-try-it-locally) |
+
+The dashboard is generated: change `deploy/grafana/gen_dashboard.py`, then run it; a unit test
+fails if the committed JSON differs.
+
+## Configuration
+Environment variables; times in seconds unless named otherwise. An invalid value stops the
+exporter at start-up with one JSON error line naming the setting, exit code 2.
+
+| Setting | Default | Rule |
+|---|---|---|
+| `CLUSTER_NAME` | required | Value of the `cluster` label |
+| `MONITORING_GROUP_ID` | `backlog-drain-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
+| `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default |
+| `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
+| `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
+| `PROBE_HOST` / `PROBE_PORT` | required / `8080` | |
+| `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below) |
+| `OFFSETS_CATCHUP_TIMEOUT_SECONDS` | `3` | 1 – interval / 3 |
+| `WATERMARK_COLLECTION_DEADLINE_SECONDS` | interval / 2 | catch-up + deadline + request timeout < interval |
+| `WATERMARK_REQUEST_TIMEOUT_MS` | `3000` | Below the deadline |
+| `WATERMARK_BATCH_SIZE` | `5000` | 100 – 50000 topic-partitions per request |
+| `MAX_WATERMARK_BATCHES_IN_FLIGHT` | `8` | 1 – 32 |
+| `MAX_PAIR_SKEW_SECONDS` | max(30, 2 × interval) | ≥ 2 × interval unless `ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true` |
+| `FAIL_CLOSED` / `SNAPSHOT_GRACE_SECONDS` | `true` / `0` | `FAIL_CLOSED=false` requires a grace above 0 |
+| `MAX_DRAIN_TIME_SECONDS` | `2592000` (30 days) | Ceiling, flagged by `..._time_capped` |
+| `MAX_GROUP_PARTITIONS` | `50000` | Keys per instance; new keys beyond it are rejected, never evicting |
+| `STATE_GC_CYCLES` | `20` | ≥ 2 |
+| `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
+| `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, rate, ages) |
+| `LOG_LEVEL` | `INFO` | |
+
+**Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
+(`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name
+a `key=value` file (variables win). `client.id` defaults to `backlog-drain-exporter`, suffixed
+`-offsets`/`-watermarks`; give each shard its own. GSSAPI (Kerberos) is rejected; OAUTHBEARER
+passes through untested. Setting a property the exporter controls is a config error (exit 2): `group.id` (use
+`MONITORING_GROUP_ID`), `enable.auto.commit` / `auto.commit.enable`, `enable.auto.offset.store`,
+`isolation.level`, `auto.offset.reset`, `enable.partition.eof`. `KAFKA_METADATA_MAX_AGE_MS` defaults to 30000 so
+a partition-leader move recovers within about two cycles. Any property whose name contains
+`password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is redacted
+from every log and error.
+
+## Prometheus and probes
+```yaml
+scrape_configs:
+  - job_name: backlog-drain-exporter
+    scheme: https
+    tls_config:
+      cert_file: /path/to/client.crt
+      key_file: /path/to/client.key
+      ca_file: /path/to/ca.crt
+    static_configs:
+      - targets: ["exporter-host:9443"]   # a name or IP in the server certificate's SAN
+```
+
+`/metrics` needs TLS 1.2 or later and a client certificate signed by `METRICS_CLIENT_CA_FILE`;
+verification cannot be turned off. Probes are plain HTTP on `PROBE_HOST:PROBE_PORT`, bodies
+only `ok` / `not ready`:
+
+| Probe | `ok` when |
+|---|---|
+| `/healthz` (liveness) | Required threads alive with recent heartbeats; never fails because Kafka is down |
+| `/readyz` (readiness) | Replay complete, last cycle not a complete failure, and finished within 2 × interval |
+
+After every start the exporter replays `__consumer_offsets` (about 2 s for 50,000 records on the
+bench) before it is ready: follow it with `bootstrap_progress_ratio`, `bootstrap_duration_seconds`
+and a log line every 30 s, and set readiness-probe delays to match. Drain times appear about
+60 s after bootstrap, once a rate baseline exists.
+
+## Metrics
+Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group-topic (no
+`partition`), all prefixed `kafka_backlog_drain_`:
+
+| Series | Meaning |
+|---|---|
+| `offset_lag`, `topic_offset_lag` | Backlog in offsets: high watermark − committed offset |
+| `time_seconds`, `topic_time_seconds` | Drain time; `+Inf` when backlog > 0 and no progress was committed in 60 s |
+| `time_capped`, `topic_time_capped` | 1 when drain time is the `MAX_DRAIN_TIME_SECONDS` ceiling |
+| `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
+| `offset_reset_total` (per group-topic) | Committed offset moved backwards or ahead of the high watermark |
+| `committed_offset`, `high_watermark`, `committed_progress_rate`, ages | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
+
+A missing value is never zero: `stale`, `unavailable`, and `reset` with committed offset ahead of
+the high watermark publish neither backlog nor drain time; `warmup` and `reset` without a 60 s
+baseline publish backlog, and drain time only as `0` when backlog is 0. A topic is `+Inf` if any partition is, and missing if any other is missing.
+`+Inf` breaks `avg()`/`sum()`: aggregate with `max()`, or filter on `state="ok"`.
+
+Exporter health (`kafka_backlog_drain_exporter_`): `up`, `ready`, `bootstrap_complete`,
+`bootstrap_progress_ratio`, `business_metrics_available`, `business_metrics_stale`,
+`last_collection_outcome{outcome}`, `collection_duration_seconds` (histogram),
+`collection_errors_total{error_class}` (`config`, `auth`, `connectivity`, `offset_stream`,
+`watermark`, `calculation`, `metrics_endpoint`; can rise several times per cycle, even in a
+successful one), `watermark_deadline_exceeded_total`,
+`state_capacity_rejected_total`, `group_partitions_monitored`, `build_info`, and more; each has
+a HELP line in `/metrics`. Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
+
+## Scaling and tuning
+Tested per instance on a local 3-broker CP 8.3 bench at default settings; beyond this is
+untested, not forbidden.
+
+| Measure | Tested up to | Result |
+|---|---|---|
+| Group-partitions (each group × each partition it commits for) | 50,000 | Replay ~2 s, scrape ~1.5 s, peak resident memory 260 – 370 MB |
+| Unique topic-partitions those groups read | 12,500 | 0 of 16 cycles `partial` |
+| (for comparison) unique topic-partitions | 50,000 | 18 of 76 cycles `partial`, fail-closed |
+
+Plan about 512 MiB per instance at these limits. The unique topic-partition count usually
+binds first (ten groups reading one 100-partition topic count 100). Past a limit, shard:
+split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
+(`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
+each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
+`backlog-drain-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
+health alerts by `instance`. Each shard still
+reads all of `__consumer_offsets`: a filter is not an access boundary. `make itest-all` and the
+demo lab both run two shards and check that every series comes from exactly one.
+
+| Setting (default) | Change it when | Measured |
+|---|---|---|
+| `MAX_GROUP_PARTITIONS` (50000) | An instance must hold more keys; `state_capacity_rejected_total` counts rejected commit records | Not above 50,000 |
+| `MAX_WATERMARK_BATCHES_IN_FLIGHT` (8) | Rarely; shard first | 8 plus one retry: 50,000 topic-partitions went from 11 of 16 cycles `partial` to 18 of 76 |
+| `WATERMARK_BATCH_SIZE` (5000) | Fewer, larger requests are wanted | 1,000 – 20,000 all met the deadline at 50,000 |
+| `WATERMARK_REQUEST_TIMEOUT_MS` (3000) | Brokers answer slowly | 5,000 did not reduce `partial` cycles |
+| `COLLECTION_INTERVAL_SECONDS` (15) | Not a fix for `partial` cycles; the deadline follows it | Untested above 15 s |
+| `OFFSETS_CATCHUP_TIMEOUT_SECONDS` (3) | Very high commit rates | About 1 s used at ~9,000 commits/s |
+| `KAFKA_METADATA_MAX_AGE_MS` (30000) | Rarely: higher means slower recovery after a leader move | At librdkafka's 15 min default, 9.5+ min of failures |
+| `MAX_PAIR_SKEW_SECONDS` (30, i.e. max(30, 2 × interval)) | Keep ≥ 2 × interval when raising the interval | — |
+
+## Troubleshooting
+A degraded cycle logs one WARNING `collection degraded` (outcome, errors per class, a hint),
+at most once a minute while unchanged, and INFO `collection recovered` when it clears.
+
+| Symptom | Look at |
+|---|---|
+| Exit code 2 at start | The JSON error line names the setting |
+| Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
+| `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
+| `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers or an overloaded exporter |
+| Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
+| `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
+| `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
+| Drain time missing after a restart | Expected: replay, then the 60 s baseline |
+| Drain time `+Inf` (dashboard: "∞ stopped") / "≥ 1 week" | Backlog with no commits / a week or more, including the `MAX_DRAIN_TIME_SECONDS` cap (default 30 days; exact value in the metrics) |
+| `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
+| Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
+| High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |
+| Scrape fails with a TLS error | Prometheus's client certificate must be signed by `METRICS_CLIENT_CA_FILE`, and the target name must be in the server certificate's SAN |
+
+## Known limitations
+- Committed offset is not records processed: infrequent committers show step-shaped progress.
+- Backlog counts transaction markers and aborted records; a long open transaction holds
+  `read_committed` consumers back, so drain time reads `+Inf` meanwhile.
+- Partitions a group never committed for are not monitored.
+- Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
+  phantom keys until garbage collection or a restart clears them.
+- No high availability: each restart replays `__consumer_offsets` and loses the 60 s baseline.
+- OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
+
+## License
+Copyright 2026 Arvind Rajagopal. Licensed under the Apache License, Version 2.0; see `LICENSE`.
+Provided "as is", without warranties or conditions of any kind.
