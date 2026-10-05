@@ -25,7 +25,7 @@ query against live data.
 | Dropdown | Source | Notes |
 |---|---|---|
 | Data source | any Prometheus data source | |
-| Exporter | `instance` label of `kafka_backlog_drain_exporter_ready` | shows Prometheus's scrape-target address (host:port); works during startup |
+| Exporter | `instance` label of `kafka_backlog_drain_exporter_ready` | shows Prometheus's scrape-target address (host:port); works during startup. On a shared Grafana, relabel `instance` in the scrape config if addresses should not be shown |
 | Cluster | `cluster` label (`CLUSTER_NAME` on the exporter) | filled once lag metrics are published (after bootstrap) |
 | Consumer group, Topic | labels of `kafka_backlog_drain_topic_offset_lag` | same; "All" matches every value, including groups that appear later |
 
@@ -38,15 +38,11 @@ worst instance, so one unhealthy shard is never hidden, and Exporter also reads 
 when an instance that reported in the last hour stops answering scrapes. Last collection cycle
 lists every current outcome. Pick one Exporter to see a single shard.
 
-The Exporter dropdown shows Prometheus's `instance` label (the scrape address). On a shared
-Grafana, relabel `instance` in the scrape config to a name if addresses should not be shown.
-
 ## Layout (troubleshooting order)
 
-After an exporter (re)start, offset lag and lag age appear within a cycle or two. A group
-that was already behind first reads small "at least" values that grow until the exporter's
-watermark history reaches back to when it fell behind. The trend charts sample at most once a
-minute, so their lines take a few minutes to form.
+After an exporter (re)start, offset lag and lag age appear within a cycle or two; "at least"
+values (see the per-partition table) are explained in [How the exporter works](../../docs/design.md#3-start-up-readiness-and-health).
+The trend charts sample at most once a minute, so their lines take a few minutes to form.
 
 1. **Lag age**: current lag age (worst 20 group/topics), its trend with a grey healthy zone, and
    offset lag (raw backlog: high watermark minus committed offset).
@@ -70,8 +66,8 @@ Reading values:
   | 1 hour to under 12 hours | real value | red |
   | 12 hours or more: the exporter's `LAG_AGE_MAX_HISTORY_SECONDS` maximum (default 12 h) | ≥ 12 h | red: the exact age is not known |
 
-  Lag age reads in steps of the collection interval (15 s by default) and errs high, so a healthy
-  group reads 0 or 15 s. On charts each line keeps its own colour.
+  Lag age reads in steps of the collection interval and errs high: 0 when caught up, about one
+  interval (15 s) a few records behind a busy partition. On charts each line keeps its own colour.
 - **"At least" values** (`lag_age_capped` 1) are marked in the per-partition table: after an
   exporter restart, or at the maximum, the true age may be higher. The other panels show the
   number only.
@@ -85,7 +81,8 @@ Reading values:
     partition's first observation (warmup); a caught-up partition always shows 0.
   - Backlog is omitted only while a partition is stale or unavailable, or its committed offset
     is ahead of the high watermark (reset); it is shown during warmup.
-  - A group/topic is omitted when any of its partitions is.
+  - A group/topic is omitted when any of its partitions is. The full rules:
+    [How the exporter works](../../docs/design.md#4-per-partition-states), section 4.
 - **Untrusted partitions** reads "Not known yet" until bootstrap completes, since there is no
   per-partition state before then.
 - **Exporter "Not ready"** means bootstrap replay is still running, the last collection cycle

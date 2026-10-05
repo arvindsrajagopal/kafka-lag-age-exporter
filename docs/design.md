@@ -15,9 +15,9 @@ written (its *high watermark*), and publishes two numbers per group and partitio
 **Example.** The exporter saw the high watermark at 1,000 (10:00:00), 1,100 (10:00:15), 1,200
 (10:00:30) and 1,300 (10:00:45). A group committed at 1,050 has backlog 250. Record 1,050 did not
 exist yet at 10:00:00, the newest sighting at or below 1,050, so lag age is 10:00:45 − 10:00:00 =
-45 s. That errs high, never low, by up to one cycle. A stopped group's lag age simply keeps
-growing; a caught-up one reads 0. When the exporter cannot trust a number, it leaves it out
-rather than guess.
+45 s. That errs high, never low, by up to one cycle (longer after failed cycles). A stopped
+group's lag age simply keeps growing; a caught-up one reads 0. When the exporter cannot trust a
+number, it leaves it out rather than guess.
 
 **Terms used below.** A *key* is one consumer group on one topic partition. A partition's *high
 watermark* is the offset one past its last written record. The *barrier* is the check, at the
@@ -120,7 +120,9 @@ wins:
   `LAG_AGE_COARSE_STEP_SECONDS` (900), reading up to one step high; nothing older than
   `LAG_AGE_MAX_HISTORY_SECONDS` (43200) is needed, and older ages read "at least" that.
 - Only a valid high watermark adds to the history; a failed one, or a key whose barrier failed
-  (never queried), adds nothing. A lower high watermark (topic recreated) restarts it. Each reset event is counted once in `offset_reset_total`.
+  (never queried), adds nothing. A lower high watermark (topic recreated) restarts it.
+- Each time a key enters `reset` (committed offset ahead of the high watermark) is counted once
+  in `offset_reset_total`.
 - A group's topic lag age is its worst partition, "at least" if any partition is, and missing if
   any partition is missing.
 - A key is removed on a tombstone, or after `STATE_GC_CYCLES` (20) "unknown topic" answers with no
