@@ -254,7 +254,6 @@ def run_cycle(
         total = len(ctx.applied_position)
         outcome = _classify_outcome(total, barrier, watermarks, group_auth_error_seen)
         observed = _record_watermarks(ctx.state, watermarks)
-        ctx.cycle_state.watermark_history_entries = ctx.state.watermark_history_entries
         evaluation = _evaluate_keys(
             stale, live, ctx.barrier_state, observed, ctx.cycle_state, settings
         )
@@ -314,6 +313,8 @@ def _persist_and_aggregate(
             by_topic.setdefault((group, topic), []).append(result)
         emptied = ctx.state.drain_emptied_group_topics()  # incl. note_cycle_outcome's own
         reset_totals = {gt: ctx.state.offset_reset_total(*gt) for gt in by_topic}
+        # After this cycle's GC, so a deleted partition's history leaves the gauge at once.
+        ctx.cycle_state.watermark_history_entries = ctx.state.watermark_history_entries
     topics = {gt: aggregate_lag_age(results, reset_totals[gt]) for gt, results in by_topic.items()}
     diagnostics = {k: d for k, d in evaluation.diagnostics.items() if k in keys}
     return BusinessSnapshot(keys=keys, topics=topics, diagnostics=diagnostics), emptied

@@ -11,12 +11,12 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import pairwise
 
 import pytest
-from confluent_kafka import Consumer, Producer
+from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
 from conftest import bootstrap, unique
 
@@ -361,6 +361,84 @@ def test_restart_replays_from_the_beginning_into_warmup(admin: AdminClient) -> N
                 assert next_key.lag_age_seconds is not None and next_key.lag_age_seconds > 0
         finally:
             driver.consumer.close()
+
+
+def _recreate_topic(admin: AdminClient, topic: str, timeout_s: float = 120.0) -> None:
+    """Create `topic` again once the broker has finished deleting it."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)])[
+                topic
+            ].result(30)
+            return
+        except KafkaException as error:
+            # The broker reports a topic still being deleted as already existing.
+            if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
+                raise
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+
+
+@pytest.mark.timeout(300)
+def test_a_recreated_topic_starts_a_new_history(admin: AdminClient) -> None:
+    """Deleting a topic removes its groups' committed offsets, so the key and its watermark
+    history go; once the topic is recreated and the group commits again, a fresh history starts
+    and the caught-up group reads 0."""
+    topic = unique("recreated")
+    admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)])[topic].result(30)
+    producer = Producer({"bootstrap.servers": bootstrap()})
+    driver = _group_driver(topic, "recreated")
+    key = (driver.group_id, topic, 0)
+    try:
+        _produce(producer, topic, 20)
+        driver.advance(20)
+        settings = _settings(collection_interval_seconds=10, max_pair_skew_seconds=20)
+        with _running_cycles(settings) as ctx:
+            _run_cycle_until(ctx, lambda r: key in r.business.keys)
+            first = ctx.state.watermark_history(topic, 0)
+            assert first is not None
+
+            driver.consumer.close()
+            admin.delete_topics([topic])[topic].result(30)
+            _run_cycle_until(ctx, lambda r: key not in r.business.keys, timeout_s=120)
+            assert ctx.state.watermark_history(topic, 0) is None
+
+            _recreate_topic(admin, topic)
+            _produce(producer, topic, 5)
+            driver = GroupDriver(  # the same group, whose offsets the deletion removed
+                consumer=Consumer(
+                    {
+                        "bootstrap.servers": bootstrap(),
+                        "group.id": key[0],
+                        "auto.offset.reset": "earliest",
+                        "enable.auto.commit": False,
+                    }
+                ),
+                group_id=key[0],
+            )
+            driver.consumer.subscribe([topic])
+            driver.advance(5)
+
+            result = _run_cycle_until(
+                ctx,
+                lambda r: key in r.business.keys and r.business.keys[key].raw_backlog is not None,
+                timeout_s=120,
+            )
+            again = ctx.state.watermark_history(topic, 0)
+            assert again is not None and again is not first
+            assert again.started_at > first.started_at
+            assert again.watermarks[-1] == 5
+            assert result.business.keys[key].state == KeyState.OK
+            assert (
+                result.business.keys[key].raw_backlog,
+                result.business.keys[key].lag_age_seconds,
+            ) == (0, 0.0)
+    finally:
+        with suppress(RuntimeError):  # already closed if the test failed mid-recreate
+            driver.consumer.close()
+        admin.delete_topics([topic])
 
 
 @pytest.mark.timeout(90)

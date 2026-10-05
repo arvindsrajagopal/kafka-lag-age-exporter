@@ -197,6 +197,35 @@ def test_unknown_topic_gc_advances_and_a_valid_answer_resets() -> None:
     assert ("g", "t") in result.emptied_group_topics
 
 
+def test_history_entries_gauge_drops_in_the_cycle_gc_deletes_the_last_key() -> None:
+    state = StreamState(max_group_partitions=10, state_gc_cycles=1)
+    state.apply_commit("g", "gone", 0, offset=5, coordinator_partition=0)
+    state.apply_commit("g", "healthy", 0, offset=5, coordinator_partition=0)
+    consumer = FakeBarrierConsumer({0: (0, 5)})
+    ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 5})
+    ctx.admin = BarrierAdmin(
+        consumer, FakeAdminClient({("gone", 0): ok_future(9), ("healthy", 0): ok_future(5)})
+    )
+    cycle.run_cycle(ctx)
+    assert ctx.cycle_state.watermark_history_entries == 2
+
+    ctx.admin = BarrierAdmin(
+        consumer,
+        FakeAdminClient(
+            {
+                ("gone", 0): err_future(
+                    KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART))
+                ),
+                ("healthy", 0): ok_future(5),
+            }
+        ),
+    )
+    cycle.run_cycle(ctx)  # GC deletes the "gone" key and its history in this cycle
+
+    assert state.get("g", "gone", 0) is None
+    assert ctx.cycle_state.watermark_history_entries == 1
+
+
 def test_decode_error_key_is_stale_and_recovers_on_next_commit() -> None:
     """A decode error forces `stale` even with a fresh cut, until it recovers."""
     state = StreamState(max_group_partitions=10)
