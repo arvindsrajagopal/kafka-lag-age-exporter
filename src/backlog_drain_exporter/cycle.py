@@ -183,11 +183,9 @@ def _has_valid_result(business: BusinessSnapshot) -> bool:
 def _split_fresh(
     views: list[_KeyView], timed_out: frozenset[int]
 ) -> tuple[list[tuple[_KeyView, int]], list[_KeyView]]:
-    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`.
-
-    Stale without evaluation are barrier-timed-out and decode-error keys, and a key with no
-    cut yet (admitted by the poll thread after its partition's cut).
-    """
+    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`."""
+    # Barrier-timed-out and decode-error keys are forced `stale`, and so is a key with no cut yet
+    # (admitted by the poll thread after its partition's cut).
     live: list[tuple[_KeyView, int]] = []
     stale: list[_KeyView] = []
     for view in views:
@@ -326,11 +324,9 @@ Observed = dict[TopicPartitionKey, tuple[WatermarkSuccess, WatermarkHistory]]
 def _record_watermarks(
     state: StreamState, watermarks: dict[TopicPartitionKey, WatermarkResult]
 ) -> Observed:
-    """Add this cycle's valid watermarks to their histories; return each with its history.
-
-    Only the cycle thread changes a history, so evaluation reads the returned objects after the
-    lock is released; a key deleted meanwhile only drops the history from the state's index.
-    """
+    """Add this cycle's valid watermarks to their histories; return each with its history."""
+    # Only the cycle thread changes a history, so evaluation reads the returned objects after the
+    # lock is released; a key deleted meanwhile only drops the history from the state's index.
     observed: Observed = {}
     with state.condition:
         for (topic, partition), result in watermarks.items():

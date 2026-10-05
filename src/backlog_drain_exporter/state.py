@@ -55,12 +55,10 @@ class WatermarkHistory:
         return len(self.seen) - before
 
     def _thin(self, fine_start: float, step: float) -> None:
-        """Oldest first, drop an older entry whose neighbours are at most `step` apart.
-
-        Each entry is checked as it ages past `fine_start`, against its neighbours then; a
-        kept entry's neighbours only move further apart afterwards, so the result leaves no
-        older entry that could still be dropped. The oldest entry is never dropped.
-        """
+        """Oldest first, drop an older entry whose neighbours are at most `step` apart."""
+        # Each entry is checked once, as it ages past `fine_start`; a kept entry's neighbours only
+        # move further apart afterwards, so nothing left could still be dropped. Index 0 (the
+        # oldest entry) is never a candidate.
         seen, i = self.seen, max(self._thinned, 2)
         while i < len(seen) and seen[i - 1] < fine_start:  # seen[i - 1] is the candidate
             if seen[i] - seen[i - 2] <= step:
@@ -267,10 +265,8 @@ class StreamState:
         return emptied
 
     def _untrack_key(self, group: str, topic: str, partition: int) -> bool:
-        """Bookkeeping for one removed key; returns whether its `(group, topic)` emptied.
-
-        Every key removal routes here, so a topic-partition's history goes with its last key.
-        """
+        """Bookkeeping for one removed key; returns whether its `(group, topic)` emptied."""
+        # Every key removal routes here, so a topic-partition's history goes with its last key.
         topic_partition = (topic, partition)
         remaining = self._topic_partition_counts[topic_partition] - 1
         if remaining <= 0:
@@ -285,11 +281,8 @@ class StreamState:
     def observe_watermark(
         self, topic: str, partition: int, high_watermark: int, seen_at: float
     ) -> WatermarkHistory | None:
-        """Add one valid watermark result to its topic-partition's history and return it.
-
-        Ignored (returns `None`) for a topic-partition with no monitored key left. Call under
-        `condition`.
-        """
+        """Add a valid watermark to its history and return it (`None` if unmonitored)."""
+        # Call under `condition`: the history index is shared with the poll thread's deletes.
         topic_partition = (topic, partition)
         if topic_partition not in self._topic_partition_counts:
             return None

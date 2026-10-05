@@ -301,7 +301,7 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 | Series | Meaning |
 |---|---|
 | `offset_lag`, `topic_offset_lag` | Backlog in offsets: high watermark − committed offset |
-| `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest observed high watermark at or below the committed offset (a topic: its worst partition) |
+| `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
 | `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
 | `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
 | `offset_reset_total` (per group-topic) | Committed offset ahead of the high watermark, once per event |
@@ -336,9 +336,9 @@ untested, not forbidden.
 
 Plan about 512 MiB per instance at these limits; the watermark history adds about 5 KB per busy
 unique topic-partition at the default 12 h (about 60 MB at 12,500; the exporter's
-`watermark_history_entries` counts them), one entry for an idle one. The unique topic-partition count usually
-binds first (ten groups reading one 100-partition topic count 100). Past a limit, shard:
-split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
+`watermark_history_entries` counts them), one entry for an idle one. The unique topic-partition
+count usually binds first (ten groups reading one 100-partition topic count 100). Past a limit,
+shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
 (`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
 each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
 `backlog-drain-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
