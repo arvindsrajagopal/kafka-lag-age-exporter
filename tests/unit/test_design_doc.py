@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 
 import pytest
+from test_dashboard import _METRIC, _base_name, _exported_metric_names
 
-from backlog_drain_exporter import config
+from backlog_drain_exporter import config, metrics
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DOCS = {"docs/design.md": 6, "README.md": 8}  # each document's minimum stated defaults
@@ -97,6 +98,34 @@ def test_docs_and_deploy_files_name_only_real_settings() -> None:
     ]
 
     assert not stale, stale
+
+
+def test_docs_and_deploy_files_name_only_exported_metrics() -> None:
+    """A renamed or removed metric must not linger in any operator-facing file."""
+    known = _exported_metric_names()
+    stale = [
+        f"{path.relative_to(_ROOT)}: {name}"
+        for path in _documents()
+        if path.suffix != ".json"  # the dashboard's queries have their own test
+        for name in sorted(set(_METRIC.findall(path.read_text(encoding="utf-8"))))
+        if not name.endswith("_") and _base_name(name, known) not in known  # not a bare prefix
+    ]
+
+    assert not stale, stale
+
+
+def test_readme_metrics_lists_every_business_series() -> None:
+    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Metrics", 1)[1].split("\n## ", 1)[0]
+    business = {
+        name.removeprefix(f"{metrics._NAMESPACE}_")
+        for name in _exported_metric_names()
+        if not name.startswith(metrics._EXPORTER_NS)
+    }
+
+    missing = sorted(name for name in business if f"`{name}`" not in section)
+
+    assert not missing, f"README Metrics does not document: {missing}"
 
 
 @pytest.mark.parametrize(("doc", "minimum"), _DOCS.items())

@@ -48,7 +48,6 @@ def test_defaults(base_env: dict[str, str]) -> None:
     assert settings.allow_pair_skew_below_recommended is False
     assert settings.fail_closed is True
     assert settings.snapshot_grace_seconds == 0
-    assert settings.max_drain_time_seconds == 2592000
     assert settings.max_group_partitions == 50000
     assert settings.state_gc_cycles == 20
     assert settings.group_allowlist == ()
@@ -187,12 +186,6 @@ def test_snapshot_grace_positive_when_not_fail_closed_ok(base_env: dict[str, str
 def test_snapshot_grace_zero_ok_when_fail_closed(base_env: dict[str, str]) -> None:
     settings = load_settings(base_env)
     assert settings.snapshot_grace_seconds == 0
-
-
-def test_max_drain_time_must_be_positive(base_env: dict[str, str]) -> None:
-    base_env["MAX_DRAIN_TIME_SECONDS"] = "0"
-    with pytest.raises(ConfigError, match="MAX_DRAIN_TIME_SECONDS"):
-        load_settings(base_env)
 
 
 def test_max_group_partitions_must_be_positive(base_env: dict[str, str]) -> None:

@@ -6,7 +6,7 @@ import math
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -18,15 +18,15 @@ from backlog_drain_exporter.clock import ClockReading
 from backlog_drain_exporter.clock import now as clock_now
 from backlog_drain_exporter.config import Settings
 from backlog_drain_exporter.engine import (
-    DrainResult,
-    KeyCycleInputs,
     KeyDiagnostics,
     KeyState,
-    TopicAggregate,
-    aggregate_group_topic,
-    evaluate_key_for_cycle,
+    LagAgeInputs,
+    LagAgeResult,
+    TopicLagAge,
+    aggregate_lag_age,
+    evaluate_lag_age,
 )
-from backlog_drain_exporter.state import StreamState
+from backlog_drain_exporter.state import StreamState, WatermarkHistory
 from backlog_drain_exporter.watermarks import (
     TopicPartitionKey,
     WatermarkCollectorState,
@@ -39,7 +39,7 @@ from backlog_drain_exporter.watermarks import (
 
 GroupTopicPartition = tuple[str, str, int]
 GroupTopic = tuple[str, str]
-_STALE = DrainResult(KeyState.STALE, None, None, False)  # No backlog, no drain time
+_STALE = LagAgeResult.omitted(KeyState.STALE)
 
 
 class CycleOutcome(StrEnum):
@@ -54,8 +54,8 @@ class CycleOutcome(StrEnum):
 class BusinessSnapshot:
     """One cycle's complete business data, swapped in atomically."""
 
-    keys: dict[GroupTopicPartition, DrainResult]
-    topics: dict[GroupTopic, TopicAggregate]
+    keys: dict[GroupTopicPartition, LagAgeResult]
+    topics: dict[GroupTopic, TopicLagAge]
     diagnostics: dict[GroupTopicPartition, KeyDiagnostics] = field(default_factory=dict)
 
 
@@ -83,6 +83,7 @@ class CycleState:
     groups_monitored: int = 0  # from `run_cycle`'s own locked snapshot scan
     group_partitions_monitored: int = 0
     topic_partitions_monitored: int = 0
+    watermark_history_entries: int = 0  # read from state once per cycle, not per scrape
     last_group_auth_errors_total: int = 0  # `run_cycle`'s own cross-cycle delta
     _errors_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -117,8 +118,7 @@ class CycleContext:
 class _KeyView:
     key: GroupTopicPartition
     coordinator_partition: int
-    samples: tuple[tuple[int, float], ...]
-    last_state: KeyState
+    cut_offset: int | None
     decode_error: bool
     previously_truncated: bool
 
@@ -128,8 +128,7 @@ class _KeyEvaluations:
     """Per-key evaluation results, the bookkeeping `_persist_and_aggregate` persists, and
     age inputs."""
 
-    keys: dict[GroupTopicPartition, DrainResult] = field(default_factory=dict)
-    last_states: dict[GroupTopicPartition, KeyState] = field(default_factory=dict)
+    keys: dict[GroupTopicPartition, LagAgeResult] = field(default_factory=dict)
     truncated_flags: dict[GroupTopicPartition, bool] = field(default_factory=dict)
     reset_events: list[GroupTopicPartition] = field(default_factory=list)
     diagnostics: dict[GroupTopicPartition, KeyDiagnostics] = field(default_factory=dict)
@@ -181,6 +180,25 @@ def _has_valid_result(business: BusinessSnapshot) -> bool:
     return any(result.raw_backlog is not None for result in business.keys.values())
 
 
+def _split_fresh(
+    views: list[_KeyView], timed_out: frozenset[int]
+) -> tuple[list[tuple[_KeyView, int]], list[_KeyView]]:
+    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`.
+
+    Stale without evaluation are barrier-timed-out and decode-error keys, and a key with no
+    cut yet (admitted by the poll thread after its partition's cut).
+    """
+    live: list[tuple[_KeyView, int]] = []
+    stale: list[_KeyView] = []
+    for view in views:
+        cut = view.cut_offset
+        if cut is None or view.coordinator_partition in timed_out or view.decode_error:
+            stale.append(view)
+        else:
+            live.append((view, cut))
+    return live, stale
+
+
 def run_cycle(
     ctx: CycleContext,
     monotonic: Callable[[], float] = time.monotonic,
@@ -206,8 +224,7 @@ def run_cycle(
                 _KeyView(
                     (group, topic, partition),
                     gp.coordinator_partition,
-                    tuple(gp.samples),
-                    gp.last_state,
+                    gp.cut_offset,
                     gp.decode_error,
                     gp.previously_truncated,
                 )
@@ -219,15 +236,8 @@ def run_cycle(
         ctx.cycle_state.groups_monitored = len({v.key[0] for v in views})
         ctx.cycle_state.group_partitions_monitored = len(views)
         ctx.cycle_state.topic_partitions_monitored = len({(v.key[1], v.key[2]) for v in views})
-        # Stale without evaluation are barrier-timed-out and decode-error keys, and a
-        # key with no fresh cut (admitted by the poll thread after its partition's cut).
-        timed_out = barrier.timed_out_partitions
-        live: list[_KeyView] = []
-        stale: list[_KeyView] = []
-        for view in views:
-            fresh = view.coordinator_partition not in timed_out and view.samples
-            (live if fresh and not view.decode_error else stale).append(view)
-        needed = {(v.key[1], v.key[2]) for v in live}
+        live, stale = _split_fresh(views, barrier.timed_out_partitions)
+        needed = {(v.key[1], v.key[2]) for v, _ in live}
         phase_config = WatermarkPhaseConfig.from_settings(settings)
         watermarks = collect_watermarks(
             ctx.admin, needed, phase_config, ctx.watermark_state, monotonic, now
@@ -243,8 +253,10 @@ def run_cycle(
                 ctx.cycle_state.record_error(_watermark_error_class(r.reason))
         total = len(ctx.applied_position)
         outcome = _classify_outcome(total, barrier, watermarks, group_auth_error_seen)
+        observed = _record_watermarks(ctx.state, watermarks)
+        ctx.cycle_state.watermark_history_entries = ctx.state.watermark_history_entries
         evaluation = _evaluate_keys(
-            stale, live, ctx.barrier_state, watermarks, ctx.cycle_state, settings
+            stale, live, ctx.barrier_state, observed, ctx.cycle_state, settings
         )
         business, emptied = _persist_and_aggregate(ctx, evaluation, outcome, unknown, answered)
         completed_at = monotonic()
@@ -291,32 +303,52 @@ def _persist_and_aggregate(
             unknown_topic_partitions=unknown,
             answered_topic_partitions=answered,
         )
-        ctx.state.update_last_states(evaluation.last_states)
         ctx.state.update_truncated_flags(evaluation.truncated_flags)
         for key in evaluation.reset_events:
             ctx.state.record_reset_event(*key)
         # A key deleted since the scan (GC above, or a tombstone) leaves this cycle's
         # result too, so an emptied pair's series, reset counter included, go at once.
         keys = {k: v for k, v in evaluation.keys.items() if ctx.state.get(*k) is not None}
-        by_topic: dict[GroupTopic, list[DrainResult]] = {}
+        by_topic: dict[GroupTopic, list[LagAgeResult]] = {}
         for (group, topic, _partition), result in keys.items():
             by_topic.setdefault((group, topic), []).append(result)
         emptied = ctx.state.drain_emptied_group_topics()  # incl. note_cycle_outcome's own
         reset_totals = {gt: ctx.state.offset_reset_total(*gt) for gt in by_topic}
-    max_drain_time = ctx.settings.max_drain_time_seconds
-    topics = {
-        gt: aggregate_group_topic(results, max_drain_time, reset_totals[gt])
-        for gt, results in by_topic.items()
-    }
+    topics = {gt: aggregate_lag_age(results, reset_totals[gt]) for gt, results in by_topic.items()}
     diagnostics = {k: d for k, d in evaluation.diagnostics.items() if k in keys}
     return BusinessSnapshot(keys=keys, topics=topics, diagnostics=diagnostics), emptied
 
 
+Observed = dict[TopicPartitionKey, tuple[WatermarkSuccess, WatermarkHistory]]
+
+
+def _record_watermarks(
+    state: StreamState, watermarks: dict[TopicPartitionKey, WatermarkResult]
+) -> Observed:
+    """Add this cycle's valid watermarks to their histories; return each with its history.
+
+    Only the cycle thread changes a history, so evaluation reads the returned objects after the
+    lock is released; a key deleted meanwhile only drops the history from the state's index.
+    """
+    observed: Observed = {}
+    with state.condition:
+        for (topic, partition), result in watermarks.items():
+            # A negative offset is a failure, never a watermark; it would restart the history.
+            if not isinstance(result, WatermarkSuccess) or result.offset < 0:
+                continue
+            history = state.observe_watermark(
+                topic, partition, result.offset, result.observed_at.monotonic
+            )
+            if history is not None:
+                observed[(topic, partition)] = (result, history)
+    return observed
+
+
 def _evaluate_keys(
     stale: list[_KeyView],
-    live: list[_KeyView],
+    live: list[tuple[_KeyView, int]],
     barrier_state: BarrierState,
-    watermarks: dict[TopicPartitionKey, WatermarkResult],
+    observed: Observed,
     cycle_state: CycleState,
     settings: Settings,
 ) -> _KeyEvaluations:
@@ -326,37 +358,41 @@ def _evaluate_keys(
 
     for view in stale:
         result.keys[view.key] = _STALE
-        result.last_states[view.key] = KeyState.STALE
 
-    for view in live:
-        committed_offset, _cut_at = view.samples[-1]
+    max_pair_skew = settings.max_pair_skew_seconds
+    max_history = settings.lag_age_max_history_seconds
+    for view, committed_offset in live:
         offsets_valid_as_of = barrier_state.offsets_valid_as_of[view.coordinator_partition]
-        watermark_result = watermarks.get((view.key[1], view.key[2]))
-        wm = watermark_result if isinstance(watermark_result, WatermarkSuccess) else None
-        high_watermark = wm.offset if wm else None
-        pair_skew_seconds = wm.observed_at.monotonic - offsets_valid_as_of if wm else 0.0
+        wm, history = observed.get((view.key[1], view.key[2]), (None, None))
+        watermarks: Sequence[int]
+        seen: Sequence[float]
+        if wm is not None and history is not None:
+            high_watermark: int | None = wm.offset
+            pair_skew_seconds = wm.observed_at.monotonic - offsets_valid_as_of
+            watermarks, seen, started_at = history.watermarks, history.seen, history.started_at
+        else:  # unavailable: the history is never read
+            high_watermark, pair_skew_seconds, watermarks, seen, started_at = None, 0.0, (), (), 0.0
 
-        outcome = evaluate_key_for_cycle(
-            KeyCycleInputs(
-                committed_offset,
-                high_watermark,
-                pair_skew_seconds,
-                view.samples,
-                view.last_state == KeyState.RESET,
-                view.previously_truncated,
-                settings.collection_interval_seconds,
-                settings.max_pair_skew_seconds,
-                settings.max_drain_time_seconds,
+        outcome = evaluate_lag_age(
+            LagAgeInputs(
+                committed_offset=committed_offset,
+                high_watermark=high_watermark,
+                pair_skew_seconds=pair_skew_seconds,
+                history_watermarks=watermarks,
+                history_seen=seen,
+                history_started_at=started_at,
+                previously_truncated=view.previously_truncated,
+                max_pair_skew_seconds=max_pair_skew,
+                max_history_seconds=max_history,
             )
         )
-        if outcome.drain.state == KeyState.STALE:
+        if outcome.result.state == KeyState.STALE:
             cycle_state.record_error("calculation")
         result.truncated_flags[view.key] = outcome.truncated_flag
         if outcome.is_new_reset_event:
             result.reset_events.append(view.key)
-        result.keys[view.key] = outcome.drain
-        result.last_states[view.key] = outcome.next_state
-        if outcome.drain.raw_backlog is not None and wm is not None:  # a valid pair
+        result.keys[view.key] = outcome.result
+        if outcome.result.raw_backlog is not None and wm is not None:  # a valid pair
             cycle_state.max_pair_skew_seconds = max(
                 cycle_state.max_pair_skew_seconds, pair_skew_seconds
             )
@@ -366,7 +402,6 @@ def _evaluate_keys(
             result.diagnostics[view.key] = KeyDiagnostics(
                 committed_offset,
                 high_watermark,
-                outcome.rate,
                 offsets_valid_as_of,
                 (wm.observed_at.monotonic, wm.observed_at.wall) if wm else None,
             )
@@ -414,10 +449,7 @@ class Publisher:
         # high watermark would reveal the lag. Built outside the lock scrapes take.
         states_only = (
             BusinessSnapshot(
-                keys={
-                    k: DrainResult(r.state, None, None, False)
-                    for k, r in result.business.keys.items()
-                },
+                keys={k: LagAgeResult.omitted(r.state) for k, r in result.business.keys.items()},
                 topics={},
             )
             if result.outcome is CycleOutcome.FAILURE

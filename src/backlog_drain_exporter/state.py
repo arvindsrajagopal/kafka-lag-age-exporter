@@ -2,19 +2,11 @@
 
 from __future__ import annotations
 
-import math
 import threading
 from array import array
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-
-from backlog_drain_exporter.engine import NO_RATE_STATES, KeyState
-
-
-def ring_buffer_capacity(collection_interval_seconds: float) -> int:
-    """Fixed sample-buffer capacity for one key: 7 at the 15 s default."""
-    return math.ceil((60 + 2 * collection_interval_seconds) / collection_interval_seconds) + 1
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,9 +85,8 @@ class GroupPartitionState:
 
     latest_committed_offset: int
     coordinator_partition: int
-    samples: deque[tuple[int, float]] = field(default_factory=deque)
+    cut_offset: int | None = None  # committed offset at the latest barrier cut; None before one
     unknown_topic_gc_cycles: int = 0
-    last_state: KeyState = KeyState.WARMUP
     decode_error: bool = False
     previously_truncated: bool = False  # last cycle's committed > high_watermark
 
@@ -107,7 +98,6 @@ class StreamState:
         self,
         *,
         max_group_partitions: int = 50_000,
-        collection_interval_seconds: float = 15,
         state_gc_cycles: int = 20,
         history_limits: HistoryLimits | None = None,
     ) -> None:
@@ -122,7 +112,6 @@ class StreamState:
         self._offset_reset_totals: dict[tuple[str, str], int] = {}
         self._pending_emptied_group_topics: set[tuple[str, str]] = set()
         self.max_group_partitions = max_group_partitions
-        self._ring_buffer_capacity = ring_buffer_capacity(collection_interval_seconds)
         self._state_gc_cycles = state_gc_cycles
         self.capacity_rejected_total = 0
         self.records_processed_total = 0
@@ -166,9 +155,7 @@ class StreamState:
             self.capacity_rejected_total += 1
             return
         self._keys[key] = GroupPartitionState(
-            latest_committed_offset=offset,
-            coordinator_partition=coordinator_partition,
-            samples=deque(maxlen=self._ring_buffer_capacity),
+            latest_committed_offset=offset, coordinator_partition=coordinator_partition
         )
         self._index_key(key, coordinator_partition)
         group_topic = (group, topic)
@@ -177,15 +164,6 @@ class StreamState:
         self._topic_partition_counts[topic_partition] = (
             self._topic_partition_counts.get(topic_partition, 0) + 1
         )
-
-    def record_sample(self, group: str, topic: str, partition: int, cut_at: float) -> None:
-        """Append a sample of the key's current committed offset at a barrier cut.
-
-        Call under `condition`.
-        """
-        state = self._keys.get((group, topic, partition))
-        if state is not None:
-            state.samples.append((state.latest_committed_offset, cut_at))
 
     def record_skipped(self, reason: str) -> None:
         """A key type intentionally not decoded further. Call under `condition`."""
@@ -208,17 +186,6 @@ class StreamState:
         if state is not None:
             state.decode_error = True
 
-    def reset_sample_buffer(self, group: str, topic: str, partition: int) -> None:
-        """Clear a key's sample buffer to just its current cut, on a fresh reset event.
-
-        Call under `condition`.
-        """
-        state = self._keys.get((group, topic, partition))
-        if state is not None and state.samples:
-            current = state.samples[-1]
-            state.samples.clear()
-            state.samples.append(current)
-
     def record_offset_reset(self, group: str, topic: str) -> None:
         """Count one reset/truncation event for `(group, topic)`. Call under
         `condition`.
@@ -227,23 +194,22 @@ class StreamState:
         self._offset_reset_totals[key] = self._offset_reset_totals.get(key, 0) + 1
 
     def record_reset_event(self, group: str, topic: str, partition: int) -> None:
-        """One fresh reset/truncation event: count it and restart the key's buffer.
+        """Count one fresh truncation event for the key's `(group, topic)`.
 
         A key deleted since the cycle's scan is skipped, so an emptied pair's counter is never
-        recreated; so is one deleted and committed again since, which has no sample yet
+        recreated; so is one deleted and committed again since, which has no cut yet
         and so is not the key the event was seen on. Call under `condition`.
         """
         state = self._keys.get((group, topic, partition))
-        if state is not None and state.samples:
+        if state is not None and state.cut_offset is not None:
             self.record_offset_reset(group, topic)
-            self.reset_sample_buffer(group, topic, partition)
 
     def offset_reset_total(self, group: str, topic: str) -> int:
         """Reset events counted so far for `(group, topic)`."""
         return self._offset_reset_totals.get((group, topic), 0)
 
-    def cut_partition(self, coordinator_partition: int, cut_at: float) -> None:
-        """Record a sample for every key on coordinator partition `p`.
+    def cut_partition(self, coordinator_partition: int) -> None:
+        """Take the cut for every key on coordinator partition `p`: its current committed offset.
 
         Indexed by coordinator partition so one cycle's cuts cost O(keys) overall, not
         O(keys x offsets-partitions). Call under `condition`.
@@ -251,7 +217,7 @@ class StreamState:
         for key in self._partition_keys.get(coordinator_partition, ()):
             key_state = self._keys.get(key)
             if key_state is not None:
-                key_state.samples.append((key_state.latest_committed_offset, cut_at))
+                key_state.cut_offset = key_state.latest_committed_offset
 
     def delete(self, group: str, topic: str, partition: int) -> tuple[str, str] | None:
         """Remove a key, e.g. on a tombstone.
@@ -318,22 +284,24 @@ class StreamState:
 
     def observe_watermark(
         self, topic: str, partition: int, high_watermark: int, seen_at: float
-    ) -> None:
-        """Add one valid watermark result to its topic-partition's history.
+    ) -> WatermarkHistory | None:
+        """Add one valid watermark result to its topic-partition's history and return it.
 
-        Ignored for a topic-partition with no monitored key left. Call under `condition`.
+        Ignored (returns `None`) for a topic-partition with no monitored key left. Call under
+        `condition`.
         """
         topic_partition = (topic, partition)
         if topic_partition not in self._topic_partition_counts:
-            return
+            return None
         history = self._histories.get(topic_partition)
         if history is None:
-            self._histories[topic_partition] = WatermarkHistory(high_watermark, seen_at)
+            history = self._histories[topic_partition] = WatermarkHistory(high_watermark, seen_at)
             self.watermark_history_entries += 1
-            return
+            return history
         self.watermark_history_entries += history.observe(
             high_watermark, seen_at, self._history_limits
         )
+        return history
 
     def watermark_history(self, topic: str, partition: int) -> WatermarkHistory | None:
         """A topic-partition's history, if it has one. Call under `condition`."""
@@ -386,21 +354,6 @@ class StreamState:
     def snapshot(self) -> list[tuple[tuple[str, str, int], GroupPartitionState]]:
         """Every key and its current state, for one cycle's read. Call under `condition`."""
         return list(self._keys.items())
-
-    def update_last_states(self, states: Mapping[tuple[str, str, int], KeyState]) -> None:
-        """Persist each key's resolved state, the next cycle's `previously_reset` input.
-
-        A key deleted since the snapshot was taken is skipped. Call under `condition`.
-        """
-        for key, key_state in states.items():
-            gp_state = self._keys.get(key)
-            if gp_state is None:
-                continue
-            # A key stays reset until its post-reset baseline exists; a stale or
-            # unavailable cycle evaluates no rate, so it must not clear a pending reset.
-            if gp_state.last_state == KeyState.RESET and key_state in NO_RATE_STATES:
-                continue
-            gp_state.last_state = key_state
 
     def update_truncated_flags(self, flags: Mapping[tuple[str, str, int], bool]) -> None:
         """Persist each key's truncated flag, the baseline for detecting a

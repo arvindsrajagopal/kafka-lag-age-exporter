@@ -153,7 +153,6 @@ def build_context(
     """
     state = StreamState(
         max_group_partitions=settings.max_group_partitions,
-        collection_interval_seconds=settings.collection_interval_seconds,
         state_gc_cycles=settings.state_gc_cycles,
         history_limits=HistoryLimits(
             fine_history_seconds=settings.lag_age_fine_history_seconds,

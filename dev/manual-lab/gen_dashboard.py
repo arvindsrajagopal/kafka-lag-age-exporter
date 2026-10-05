@@ -4,7 +4,7 @@
 
 It shows only what the shipped dashboard cannot: the load generator's produce and consume
 rates, with every ./lab action as a marker, so a change in load can be lined up with its
-effect on drain time."""
+effect on lag age."""
 
 import json
 
@@ -38,7 +38,7 @@ dashboard = {
     "time": {"from": "now-15m", "to": "now"},
     "links": [
         {
-            "title": "Kafka consumer backlog drain time",
+            "title": "Kafka consumer backlog and lag age",
             "type": "link",
             "icon": "dashboard",
             "url": "/d/kafka-backlog-drain",

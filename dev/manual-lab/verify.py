@@ -195,8 +195,8 @@ def check_grafana() -> None:
 
 
 def wait_for_warmup(timeout: float = 180.0) -> None:
-    """Drain time is withheld until each key has a 60 s baseline, so panels built on
-    it are legitimately empty for about a minute after a (re)start: wait that out first."""
+    """A lagging key's lag age is withheld on its partition's first observation (warmup), so
+    panels built on it can be empty for a cycle after a (re)start: wait that out first."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         warming = query('count(kafka_backlog_drain_state{state="warmup"})')

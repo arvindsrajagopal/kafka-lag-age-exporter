@@ -2,9 +2,9 @@
 root: .venv/bin/python deploy/grafana/gen_dashboard.py
 
 Troubleshooting order, a data-source dropdown, Exporter/Cluster/group/topic filters on every
-query, and top-N limits so large clusters stay fast. Uses only the exporter's metrics; the
-committed-progress-rate panel needs DIAGNOSTIC_METRICS_ENABLED=true. Health panels take
-the worst instance, so with several shards selected one unhealthy shard is never hidden."""
+query, and top-N limits so large clusters stay fast. Uses only the exporter's metrics. Health
+panels take the worst instance, so with several shards selected one unhealthy shard is never
+hidden."""
 
 import json
 from pathlib import Path
@@ -20,33 +20,31 @@ TOP = 20  # group/topics or partitions per chart; keeps large clusters readable 
 STAT_TEXT = 26
 STEP = "1m"  # over-time charts: 4x the default collection interval, bounding query cost
 LINE_STYLE = {"lineWidth": 2, "showPoints": "never"}
-# Every panel shows drain times of a week or more as "≥ 1 week" (beyond that the number changes
-# nothing an operator does) and +Inf (stopped) as "∞ stopped", drawn at INF_DRAW. A chart's log
-# axis ends at the next power of ten above its data, so INF_DRAW is a power of ten with a whole
-# decade (10^6 s, whose tick reads "≥ 1 week") between it and a week: a week-or-more line never
-# raises the axis to a tick reading "∞ stopped", and nothing ever reaches months or years.
+# Lag age reads in collection-interval steps (15 s by default) and errs high, so a healthy group
+# reads 0 or one or two steps: under a minute is healthy. The exporter clamps lag age at its
+# maximum history (LAG_AGE_MAX_HISTORY_SECONDS, default 12 h); every panel labels that "≥ 12 h".
+MINUTE = 60
 HOUR = 3600
-WEEK = 7 * 24 * HOUR
-INF_DRAW = 10**7
-JITTER = 5  # s: below this, drain time is commit jitter (Kafka's auto-commit default is 5 s)
+HEALTHY = MINUTE
+MAX_HISTORY = 12 * HOUR
 KEY = "cluster, instance, consumer_group, topic, partition"
 PAIR_KEY = "cluster, instance, consumer_group, topic"
 PAIR_LEGEND = "{{consumer_group}} / {{topic}}"
-GAP_NOTE = (" A missing drain time is never zero: it is omitted while a partition is stale, "
-            "unavailable or reset, or has backlog but under 60 s of history (warmup, e.g. after an "
-            "exporter restart); zero backlog always shows 0. A group/topic is omitted when any of "
-            "its partitions is, unless another of its partitions is stopped (then ∞). See "
-            "Exporter internals.")
+GAP_NOTE = (" A missing lag age is never zero: it is omitted while a partition is stale, "
+            "unavailable or reset, and on a lagging partition's first observation (warmup); a "
+            "caught-up partition always shows 0. After an exporter restart, a group that was "
+            "already behind shows 'at least' values that grow until the exporter's history "
+            "reaches back to when it fell behind (the per-partition table marks them). A "
+            "group/topic is omitted when any of its partitions is. See Exporter internals.")
 LAG_GAP_NOTE = (" A missing backlog is never zero: it is omitted while a partition is stale or "
                 "unavailable, or its committed offset is ahead of the high watermark (reset); a "
                 "group/topic is omitted when any of its partitions is. Backlog is shown during "
                 "warmup.")
-VALUE_NOTE = (f" Under {JITTER} s (green; the grey zone on charts): commit jitter, the consumer is "
-              "caught up. Above that (yellow): real backlog; orange from an hour. '≥ 1 week' "
-              "(orange): a week or more, including the exporter's MAX_DRAIN_TIME_SECONDS ceiling "
-              "(default 30 days); still moving, slowly. '∞ stopped' (red, the top of a chart): backlog with no "
-              "committed progress (paused, crashed, not committing, or held at an open "
-              "transaction).")
+VALUE_NOTE = (" Under 1 min (green; the grey zone on charts): healthy, caught up or a cycle or "
+              "two behind (lag age reads in steps of the collection interval and errs high). "
+              "Yellow from 1 min, orange from 15 min, red from 1 h. '≥ 12 h': at least the "
+              "exporter's maximum history (LAG_AGE_MAX_HISTORY_SECONDS, default 12 h); the exact "
+              "age is not known beyond it.")
 panels: list[Json] = []
 _next_id = [1]
 
@@ -120,23 +118,22 @@ def variable(name: str, label: str, query: str, hide: int = 0, include_all: bool
             "current": {"text": "All", "value": "$__all"} if include_all else {}}
 
 
-DRAIN_MAPPINGS = [
-    {"type": "range", "options": {"from": WEEK, "to": INF_DRAW - 1,
-                                  "result": {"text": "≥ 1 week", "color": "orange", "index": 0}}},
-    {"type": "range", "options": {"from": INF_DRAW, "to": 1e300,
-                                  "result": {"text": "∞ stopped", "color": "red", "index": 1}}}]
-DRAIN_THRESHOLDS = thresholds(("green", None), ("yellow", JITTER), ("orange", HOUR), ("red", INF_DRAW))
-JITTER_ZONE = thresholds(("rgba(150, 150, 150, 0.18)", None), ("transparent", JITTER))
-# Drain-time charts use a symlog axis: a linear one squashes every finite value flat under the ∞
-# line, and log cannot draw 0, the normal caught-up value. Grafana sizes a symlog axis from the
-# data alone (axisSoftMax is ignored; a fixed max would pin every chart at ∞), so the axis fits
-# the data up to the next power of ten. min 0 keeps it from padding below zero, and the blank
-# mapping hides the "-1 s" mirror tick the symlog scale still labels just under the plot.
-DRAIN_CHART = {"mappings": [*DRAIN_MAPPINGS, {"type": "range", "options": {
-                   "from": -1e300, "to": -1e-9, "result": {"text": "", "index": 2}}}],
-               "thresholds": JITTER_ZONE, "min": 0,
-               "custom": {"scaleDistribution": {"type": "symlog", "log": 10, "linearThreshold": 1},
-                          "thresholdsStyle": {"mode": "area"}}}
+LAG_AGE_MAPPINGS = [
+    {"type": "range", "options": {"from": MAX_HISTORY, "to": 1e300,
+                                  "result": {"text": "≥ 12 h", "color": "red", "index": 0}}}]
+LAG_AGE_THRESHOLDS = thresholds(("green", None), ("yellow", MINUTE), ("orange", 15 * MINUTE),
+                                ("red", HOUR))
+HEALTHY_ZONE = thresholds(("rgba(150, 150, 150, 0.18)", None), ("transparent", HEALTHY))
+# Lag-age charts use a symlog axis: log cannot draw 0, the normal caught-up value, and a linear
+# axis squashes a minute flat under a 12 h line. Grafana sizes a symlog axis from the data alone
+# (axisSoftMax is ignored), so the axis fits the data up to the next power of ten. min 0 keeps it
+# from padding below zero, and the blank mapping hides the "-1 s" mirror tick the symlog scale
+# still labels just under the plot.
+LAG_AGE_CHART = {"mappings": [*LAG_AGE_MAPPINGS, {"type": "range", "options": {
+                     "from": -1e300, "to": -1e-9, "result": {"text": "", "index": 1}}}],
+                 "thresholds": HEALTHY_ZONE, "min": 0,
+                 "custom": {"scaleDistribution": {"type": "symlog", "log": 10, "linearThreshold": 1},
+                            "thresholdsStyle": {"mode": "area"}}}
 COMMIT_NOTE = (" Consumers report (commit) their position only every few seconds (Kafka's "
                "auto-commit default: 5 s), so even a caught-up consumer shows up to one commit "
                "interval of records as lag, and sampling every collection interval (default "
@@ -144,15 +141,8 @@ COMMIT_NOTE = (" Consumers report (commit) their position only every few seconds
                "kafka-consumer-groups --describe (raw backlog also counts transaction markers).")
 
 
-def shown(raw: str) -> str:
-    """Drain time as every panel shows it: capped at WEEK, with +Inf drawn at INF_DRAW."""
-    # `raw` may be a binary expression (`... and on(...) topk(...)`): bracket it, since `==`
-    # binds tighter than `and` and would otherwise compare only its last operand.
-    return f"(clamp_max(({raw}), {WEEK}) + (({raw}) == bool +Inf) * {INF_DRAW - WEEK})"
-
-
-def drain(metric: str) -> str:
-    return shown(f"{metric}{{{SEL}}}")
+def selected(metric: str) -> str:
+    return f"{metric}{{{SEL}}}"
 
 
 def worst(metric: str) -> str:
@@ -181,18 +171,18 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 | calculation | Positions and topic ends read too far apart (over MAX_PAIR_SKEW_SECONDS); those partitions marked untrusted | Usually follows slow cycles; check the freshness chart |
 | metrics_endpoint | A /metrics scrape or certificate reload failed | Check Prometheus's client certificate and certificate rotation |"""
 
-# 1. Drain time: the answer --------------------------------------------------------------------
-row("Drain time", 0)
-p = panel("bargauge", f"Current drain time (worst {TOP})",
-          [{"expr": f"sort_desc(topk({TOP}, {drain('kafka_backlog_drain_topic_time_seconds')}))",
+# 1. Lag age: the answer -----------------------------------------------------------------------
+row("Lag age", 0)
+p = panel("bargauge", f"Current lag age (worst {TOP})",
+          [{"expr": f"sort_desc(topk({TOP}, {selected('kafka_backlog_drain_topic_lag_age_seconds')}))",
             "legendFormat": PAIR_LEGEND, "instant": True}],
           (0, 1, 8, 10), unit="s",
-          description="Time to drain each group/topic's backlog at its recent committed-progress "
-                      "rate (60 s window), right now." + VALUE_NOTE + GAP_NOTE + TOP_NOTE)
-p["fieldConfig"]["defaults"].update({"mappings": DRAIN_MAPPINGS, "thresholds": DRAIN_THRESHOLDS,
+          description="How long each group/topic's worst partition has been behind its topic's "
+                      "end, right now." + VALUE_NOTE + GAP_NOTE + TOP_NOTE)
+p["fieldConfig"]["defaults"].update({"mappings": LAG_AGE_MAPPINGS, "thresholds": LAG_AGE_THRESHOLDS,
                                      "color": {"mode": "thresholds"}, "min": 0, "max": HOUR})
-# Bars top out at 1 h (the orange threshold) so one ∞ row cannot shrink every other bar to nothing;
-# the value text shows the real number below a week, then "≥ 1 week" or "∞ stopped".
+# Bars top out at 1 h (the red threshold) so one hours-old row cannot shrink every other bar to
+# nothing; the value text shows the real number, or "≥ 12 h".
 # One fixed row height for any number of rows: Grafana otherwise scales rows and text to fill the
 # panel, so a few rows (one shard, one group) turn into oversized text. A 40 px row holds the name
 # above a bar tall enough for its 14 px value; a full top-N scrolls instead of shrinking.
@@ -203,73 +193,70 @@ p["options"] = {"orientation": "horizontal", "displayMode": "basic", "showUnfill
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}}
 
 
-def drain_trend(title: str, metric: str, by: str, pos: Pos, description: str, legend: str,
-                into: list[Json] | None = None) -> Json:
-    # The transform names its input twice, so it wraps the already-filtered TOP series: peak
-    # memory stays one copy of the raw series; the selection and ranking scan run twice (CPU
-    # and reads, not memory).
-    drawn = shown(top_over_range(f"{metric}{{{SEL}}}", worst(metric), by))
+def lag_age_trend(title: str, metric: str, by: str, pos: Pos, description: str, legend: str,
+                  into: list[Json] | None = None) -> Json:
+    drawn = top_over_range(selected(metric), worst(metric), by)
     return trend(title, drawn, pos, "s",
-                 description + " A line climbing out of the grey zone is real backlog."
-                 + VALUE_NOTE + GAP_NOTE + PEAK_NOTE, legend, into, **DRAIN_CHART)
+                 description + " A line climbing out of the grey zone has been behind for a while."
+                 + VALUE_NOTE + GAP_NOTE + PEAK_NOTE, legend, into, **LAG_AGE_CHART)
 
 
-drain_trend(f"Drain time per group/topic (worst {TOP}; grey zone = commit jitter)",
-            "kafka_backlog_drain_topic_time_seconds", PAIR_KEY, (8, 1, 16, 10),
-            "Drain time per group/topic.", PAIR_LEGEND)
+lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
+              "kafka_backlog_drain_topic_lag_age_seconds", PAIR_KEY, (8, 1, 16, 10),
+              "Lag age per group/topic.", PAIR_LEGEND)
 TOPIC_LAG = "kafka_backlog_drain_topic_offset_lag"
 trend(f"Offset lag per group/topic (worst {TOP})",
       top_over_range(f"{TOPIC_LAG}{{{SEL}}}", worst(TOPIC_LAG), PAIR_KEY),
       (0, 11, 24, 8), "short",
-      "Raw backlog per group/topic: high watermark minus committed offset. Drain time "
-      "= backlog / committed progress rate. A caught-up consumer sits between 0 and about one "
-      "commit interval of records; a line that keeps climbing is real backlog."
+      "Raw backlog per group/topic: high watermark minus committed offset. Lag age shows how "
+      "long it has been building. A caught-up consumer sits between 0 and about one commit "
+      "interval of records; a line that keeps climbing is real backlog."
       + LAG_GAP_NOTE + COMMIT_NOTE + PEAK_NOTE, PAIR_LEGEND)
 
 # 2. Per partition (collapsed) -----------------------------------------------------------------
 inner = row("Per partition (drill down)", 19, collapsed=True)
-drain_trend(f"Drain time per partition (worst {TOP}; grey zone = commit jitter)",
-            "kafka_backlog_drain_time_seconds", KEY, (0, 20, 12, 9), "Per-partition drain time.",
-            "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
+lag_age_trend(f"Lag age per partition (worst {TOP}; grey zone = healthy)",
+              "kafka_backlog_drain_lag_age_seconds", KEY, (0, 20, 12, 9), "Per-partition lag age.",
+              "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
 KEY_LAG = "kafka_backlog_drain_offset_lag"
 trend(f"Offset lag per partition (worst {TOP})",
       top_over_range(f"{KEY_LAG}{{{SEL}}}", worst(KEY_LAG), KEY),
       (12, 20, 12, 9), "short", "Per-partition raw backlog." + LAG_GAP_NOTE + PEAK_NOTE,
       "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
-# One top 100 by drain time (with state attached via group_left), and the backlog of exactly those
-# keys (`and on`), so both queries have the same rows and the merge lines them up.
-WORST = f"topk(100, {drain('kafka_backlog_drain_time_seconds')})"
+# One top 100 by lag age (with state attached via group_left), and the backlog and "at least" flag
+# of exactly those keys (`and on`), so every query has the same rows and the merge lines them up.
+WORST = f"topk(100, {selected('kafka_backlog_drain_lag_age_seconds')})"
 WITH_STATE = f" * on({KEY}) group_left(state) (kafka_backlog_drain_state{{{SEL}}} == 1)"
-p = panel("table", "Per-partition state, backlog and drain time (worst 100 by drain time)",
+p = panel("table", "Per-partition state, backlog and lag age (worst 100 by lag age)",
           [{"expr": f"({WORST}){WITH_STATE}", "instant": True, "format": "table"},
            {"expr": f"(kafka_backlog_drain_offset_lag{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
+            "instant": True, "format": "table"},
+           {"expr": f"(kafka_backlog_drain_lag_age_capped{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
             "instant": True, "format": "table"}],
           (0, 29, 24, 10), into=inner,
-          description="Per-partition state, backlog and drain time." + VALUE_NOTE + GAP_NOTE
-                      + " Partitions with no drain time are not listed here; see Untrusted "
-                      "partitions under Exporter internals.",
+          description="Per-partition state, backlog and lag age." + VALUE_NOTE + GAP_NOTE
+                      + " 'at least': the history does not reach back far enough (after a "
+                      "restart) or the age is at the maximum, so the true age may be higher."
+                      " Partitions with no lag age are not listed here; see Untrusted partitions "
+                      "under Exporter internals.",
           transformations=[
               {"id": "merge", "options": {}},
               {"id": "organize", "options": {
                   "excludeByName": {"Time": True, "instance": True, "job": True},
                   "indexByName": {"cluster": 0, "consumer_group": 1, "topic": 2, "partition": 3,
-                                  "state": 4, "Value #B": 5, "Value #A": 6},
-                  "renameByName": {"Value #A": "drain time", "Value #B": "backlog"}}},
-              {"id": "sortBy", "options": {"sort": [{"field": "drain time", "desc": True}]}}])
-p["fieldConfig"]["overrides"] = [{"matcher": {"id": "byName", "options": "drain time"}, "properties": [
-    {"id": "unit", "value": "s"}, {"id": "mappings", "value": DRAIN_MAPPINGS},
-    {"id": "thresholds", "value": DRAIN_THRESHOLDS},
-    {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}]
-RATE = f"sum by (cluster, consumer_group, topic) (kafka_backlog_drain_committed_progress_rate{{{SEL}}})"
-p = trend("Committed progress rate (requires DIAGNOSTIC_METRICS_ENABLED=true)",
-          top_over_range(RATE, f"max_over_time(({RATE})[$__range:$__interval] @ end())",
-                         "cluster, consumer_group, topic"),
-          (0, 39, 24, 8), "rps",
-          "Offsets committed per second over the 60 s progress window: the rate drain time "
-          "divides by. Empty unless the exporter runs with DIAGNOSTIC_METRICS_ENABLED=true."
-          f" Shows the {TOP} busiest (highest peak rate in the selected time range); narrow with "
-          "the filters at the top to see others.", PAIR_LEGEND, into=inner)
-p["fieldConfig"]["defaults"]["noValue"] = "Enable DIAGNOSTIC_METRICS_ENABLED on the exporter"
+                                  "state": 4, "Value #B": 5, "Value #A": 6, "Value #C": 7},
+                  "renameByName": {"Value #A": "lag age", "Value #B": "backlog",
+                                   "Value #C": "at least"}}},
+              {"id": "sortBy", "options": {"sort": [{"field": "lag age", "desc": True}]}}])
+p["fieldConfig"]["overrides"] = [
+    {"matcher": {"id": "byName", "options": "lag age"}, "properties": [
+        {"id": "unit", "value": "s"}, {"id": "mappings", "value": LAG_AGE_MAPPINGS},
+        {"id": "thresholds", "value": LAG_AGE_THRESHOLDS},
+        {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+    {"matcher": {"id": "byName", "options": "at least"}, "properties": [
+        {"id": "mappings", "value": [{"type": "value", "options": {
+            "1": {"text": "yes", "index": 0}, "0": {"text": "", "index": 1}}}]},
+        {"id": "custom.width", "value": 90}]}]  # the last column: never clip its header
 
 # 3. Exporter internals (collapsed): can the numbers be trusted, then performance -------------
 inner = row("Exporter internals (status, errors, performance)", 20, collapsed=True)
@@ -284,9 +271,9 @@ status_stat("Exporter", f"min(kafka_backlog_drain_exporter_ready{{{EXP}}} or on(
             (0, 21, 4, 3), "Not ready: bootstrap replay still running, the last collection cycle "
             "failed, collection is overdue (over 2 × COLLECTION_INTERVAL_SECONDS), or an exporter "
             "that reported in the last hour no longer answers scrapes." + SHARD_NOTE, inner)
-status_stat("Drain-time metrics", f"min(kafka_backlog_drain_exporter_business_metrics_available{{{EXP}}})",
+status_stat("Lag metrics", f"min(kafka_backlog_drain_exporter_business_metrics_available{{{EXP}}})",
             "Publishing", "Withheld", (4, 21, 4, 3),
-            "The drain time, lag and state series." + SHARD_NOTE_DOWN + " Withheld: nothing valid to publish right now: "
+            "The lag age, backlog and state series." + SHARD_NOTE_DOWN + " Withheld: nothing valid to publish right now: "
             "bootstrap still running, no groups monitored, no valid partition this cycle, or a "
             "failed cycle with FAIL_CLOSED=true (the default: nothing rather than wrong values). "
             "With FAIL_CLOSED=false the last snapshot stays published for up to "
@@ -380,8 +367,8 @@ dashboard = {
         {"type": "panel", "id": "timeseries", "name": "Time series", "version": ""},
     ],
     "uid": "kafka-backlog-drain",
-    "title": "Kafka consumer backlog drain time",
-    "description": "Drain time, lag and exporter health from backlog-drain-exporter.",
+    "title": "Kafka consumer backlog and lag age",
+    "description": "Lag age, backlog and exporter health from backlog-drain-exporter.",
     "tags": ["kafka", "backlog-drain"],
     "timezone": "browser",
     "schemaVersion": 39,

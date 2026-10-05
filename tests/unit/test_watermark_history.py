@@ -174,6 +174,21 @@ def test_state_keeps_history_only_for_monitored_topic_partitions() -> None:
     assert state.watermark_history_entries == 2
 
 
+def test_commits_replayed_at_startup_never_add_history_entries() -> None:
+    """Entries come only from watermark results, never from records the stream applies."""
+    state = StreamState()
+    for offset in range(1_000):  # a replay of __consumer_offsets: many commits, no watermark yet
+        state.apply_commit("g", "orders", offset % 4, offset, coordinator_partition=offset % 3)
+    for partition in range(3):
+        state.cut_partition(partition)
+
+    assert all(state.watermark_history("orders", p) is None for p in range(4))
+    assert state.watermark_history_entries == 0
+
+    state.observe_watermark("orders", 0, 2_000, 5.0)  # the first watermark result starts one
+    assert state.watermark_history_entries == 1
+
+
 def test_history_is_deleted_with_the_last_key_on_its_topic_partition() -> None:
     state = StreamState()
     state.apply_commit("g1", "orders", 0, 50, coordinator_partition=3)

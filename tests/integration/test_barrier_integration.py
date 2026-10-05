@@ -47,7 +47,6 @@ def _settings(monitoring_group_id: str) -> Settings:
         allow_pair_skew_below_recommended=False,
         fail_closed=True,
         snapshot_grace_seconds=0,
-        max_drain_time_seconds=2592000,
         lag_age_fine_history_seconds=3600,
         lag_age_coarse_step_seconds=900,
         lag_age_max_history_seconds=43200,
@@ -138,7 +137,7 @@ def test_barrier_passes_after_transaction_control_marker(topic: str) -> None:
         with ctx.state.condition:
             key_state = ctx.state.get(group, topic, 0)
         assert key_state is not None
-        assert key_state.samples[-1][0] == 1
+        assert key_state.cut_offset == 1
 
 
 def test_open_transaction_does_not_block_barrier(topic: str) -> None:

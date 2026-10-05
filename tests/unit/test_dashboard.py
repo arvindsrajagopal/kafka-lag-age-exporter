@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import math
 import re
 from pathlib import Path
 from types import ModuleType
@@ -112,7 +111,7 @@ def test_time_series_top_n_is_ranked_once_over_the_whole_range() -> None:
     rank shuffles and its line breaks; ranking at `@ end()` over `$__range` keeps one set."""
     ranked = [t["expr"] for p in _top_n_charts() for t in p["targets"]]
 
-    assert len(ranked) == 5
+    assert len(ranked) == 4
     for expr in ranked:
         drawn, _, ranking = expr.partition(" and on(")
         assert ranking and "topk(" not in drawn, expr
@@ -123,7 +122,7 @@ def test_time_series_top_n_is_ranked_once_over_the_whole_range() -> None:
 def test_over_time_charts_share_line_style_legend_and_step() -> None:
     charts = _top_n_charts()
 
-    assert len(charts) == 5  # drain time and lag, per group/topic and per partition; progress rate
+    assert len(charts) == 4  # lag age and lag, per group/topic and per partition
     for chart in charts:
         custom = chart["fieldConfig"]["defaults"]["custom"]
         assert (custom["lineWidth"], custom["showPoints"]) == (2, "never"), chart["title"]
@@ -149,21 +148,24 @@ def test_every_line_chart_shares_the_line_style() -> None:
         assert (custom["lineWidth"], custom["showPoints"]) == (2, "never"), chart["title"]
 
 
-_DRAIN_METRICS = ("kafka_backlog_drain_time_seconds", "kafka_backlog_drain_topic_time_seconds")
+_LAG_AGE_METRICS = (
+    "kafka_backlog_drain_lag_age_seconds",
+    "kafka_backlog_drain_topic_lag_age_seconds",
+)
 
 
-def _drain_panels() -> list[dict[str, Any]]:
+def _lag_age_panels() -> list[dict[str, Any]]:
     return [
         p
         for p in _all_panels(_committed()["panels"])
-        if any(m in t["expr"] for t in p.get("targets", []) for m in _DRAIN_METRICS)
+        if any(m in t["expr"] for t in p.get("targets", []) for m in _LAG_AGE_METRICS)
     ]
 
 
-def _drain_field(panel: dict[str, Any]) -> dict[str, Any]:
-    """The drain-time field config: the panel defaults, or the table's "drain time" column."""
+def _lag_age_field(panel: dict[str, Any]) -> dict[str, Any]:
+    """The lag-age field config: the panel defaults, or the table's "lag age" column."""
     for override in panel["fieldConfig"]["overrides"]:
-        if override["matcher"]["options"] == "drain time":
+        if override["matcher"]["options"] == "lag age":
             return {p["id"].removeprefix("custom."): p["value"] for p in override["properties"]}
     defaults: dict[str, Any] = panel["fieldConfig"]["defaults"]
     return defaults
@@ -178,54 +180,46 @@ def _value_ranges(field: dict[str, Any]) -> list[tuple[float, float, str, str]]:
     ]
 
 
-def test_every_drain_time_panel_shows_one_value_rule() -> None:
-    """Below a week the real value, a week or more "≥ 1 week" (orange), +Inf "∞ stopped" (red):
-    the same query transform, mappings, unit, automatic decimals and wording in all four."""
+def test_every_lag_age_panel_shows_one_value_rule() -> None:
+    """The real value below the maximum history, "≥ 12 h" (red) at it: the same raw query, mapping,
+    unit, automatic decimals and wording in all four lag-age panels."""
     generator = _generator()
-    week, inf = generator.WEEK, generator.INF_DRAW
-    expected = [(week, inf - 1, "≥ 1 week", "orange"), (inf, 1e300, "∞ stopped", "red")]
-    panels = _drain_panels()
+    expected = [(generator.MAX_HISTORY, 1e300, "≥ 12 h", "red")]
+    panels = _lag_age_panels()
 
     assert sorted(p["type"] for p in panels) == ["bargauge", "table", "timeseries", "timeseries"]
     for panel in panels:
         for target in panel["targets"]:
-            expr = target["expr"]
-            assert "clamp_max(" in expr and f", {week})" in expr, panel["title"]
-            assert "== bool +Inf" in expr and str(inf - week) in expr, panel["title"]
-            # `==` binds tighter than `and`: the compared operand must be bracketed whole.
-            assert expr.count("== bool +Inf") == expr.count(" + (("), panel["title"]
-            compared = expr[expr.index(" + ((") : expr.index(") == bool +Inf")]
-            if panel["type"] == "timeseries":  # charts transform only the filtered top 20
-                assert " and on(" in compared, panel["title"]
-        field = _drain_field(panel)
+            assert "clamp_max(" not in target["expr"] and "Inf" not in target["expr"], panel[
+                "title"
+            ]
+        field = _lag_age_field(panel)
         assert _value_ranges(field) == expected, panel["title"]
         assert field["unit"] == "s" and "decimals" not in field, panel["title"]
         assert generator.VALUE_NOTE in panel["description"], panel["title"]
+        assert generator.GAP_NOTE in panel["description"], panel["title"]
 
 
-def test_drain_time_bar_gauge_and_table_share_one_colour_scale() -> None:
+def test_lag_age_bar_gauge_and_table_share_one_colour_scale() -> None:
     generator = _generator()
-    coloured = [p for p in _drain_panels() if p["type"] != "timeseries"]
+    coloured = [p for p in _lag_age_panels() if p["type"] != "timeseries"]
 
     assert len(coloured) == 2
     for panel in coloured:
-        steps = _drain_field(panel)["thresholds"]["steps"]
+        steps = _lag_age_field(panel)["thresholds"]["steps"]
         assert [(s["color"], s["value"]) for s in steps] == [
             ("green", None),
-            ("yellow", generator.JITTER),
-            ("orange", generator.HOUR),
-            ("red", generator.INF_DRAW),
+            ("yellow", generator.MINUTE),
+            ("orange", 15 * generator.MINUTE),
+            ("red", generator.HOUR),
         ], panel["title"]
 
 
-def test_drain_time_charts_share_an_axis_that_fits_the_data_and_ends_at_infinity() -> None:
-    """Symlog draws 0 and keeps finite values readable under the ∞ line. Grafana sizes a symlog
-    axis from the data up to the next power of ten and ignores soft limits, and a fixed max would
-    pin every chart at ∞, so neither may be set; with a whole decade between a week and ∞, a
-    week-or-more line tops the axis at a "≥ 1 week" tick, never "∞ stopped", months or years."""
+def test_lag_age_charts_share_an_axis_that_fits_the_data_and_draws_zero() -> None:
+    """Symlog draws 0 (caught up) and keeps a minute readable next to hours. Grafana sizes a
+    symlog axis from the data and ignores soft limits, so neither may be set."""
     generator = _generator()
-    week, inf = generator.WEEK, generator.INF_DRAW
-    charts = [p for p in _drain_panels() if p["type"] == "timeseries"]
+    charts = [p for p in _lag_age_panels() if p["type"] == "timeseries"]
 
     assert len(charts) == 2
     first = charts[0]["fieldConfig"]["defaults"]
@@ -237,20 +231,31 @@ def test_drain_time_charts_share_an_axis_that_fits_the_data_and_ends_at_infinity
         assert not {"axisSoftMin", "axisSoftMax"} & custom.keys(), chart["title"]
         assert defaults["mappings"] == first["mappings"], chart["title"]
         assert defaults["thresholds"] == first["thresholds"], chart["title"]
-        assert defaults["thresholds"]["steps"][1]["value"] == generator.JITTER, chart["title"]
+        assert defaults["thresholds"]["steps"][1]["value"] == generator.HEALTHY, chart["title"]
         assert custom["thresholdsStyle"] == {"mode": "area"}, chart["title"]
-    decade = 10 ** math.ceil(math.log10(week))  # the first power of ten above a week
-    assert inf == 10 * decade
-    assert any(f <= decade <= t and text == "≥ 1 week" for f, t, text, _ in _value_ranges(first))
+
+
+def test_the_partition_table_marks_at_least_values() -> None:
+    (table,) = [p for p in _lag_age_panels() if p["type"] == "table"]
+
+    assert any("kafka_backlog_drain_lag_age_capped{" in t["expr"] for t in table["targets"])
+    renamed = table["transformations"][1]["options"]["renameByName"]
+    assert "at least" in renamed.values()
+    (column,) = [
+        o for o in table["fieldConfig"]["overrides"] if o["matcher"]["options"] == "at least"
+    ]
+    properties = {p["id"]: p["value"] for p in column["properties"]}
+    assert properties["mappings"][0]["options"]["1"]["text"] == "yes"
+    assert properties["custom.width"] >= 90  # the header is not clipped
 
 
 def test_operator_guide_describes_the_dashboard_as_built() -> None:
     guide = " ".join((_GRAFANA / "README.md").read_text(encoding="utf-8").split())
 
     for phrase in (
-        "| 1 week or more",
-        "| ≥ 1 week |",
-        "| ∞ stopped |",
+        "| under 1 minute |",
+        "| ≥ 12 h |",
+        "marked in the per-partition table",
         "one symlog axis",
         "2 px lines without points, at most one point per minute",
         "worst 20 once for the whole time range",

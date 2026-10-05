@@ -94,7 +94,6 @@ def stream_settings(
         allow_pair_skew_below_recommended=False,
         fail_closed=True,
         snapshot_grace_seconds=0,
-        max_drain_time_seconds=2592000,
         lag_age_fine_history_seconds=3600,
         lag_age_coarse_step_seconds=900,
         lag_age_max_history_seconds=43200,

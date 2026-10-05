@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "backlog-drain-exporter"
 version = "1.0.0"
-description = "Prometheus exporter for Kafka consumer-group backlog and drain time (Confluent Platform 7.9+)"
+description = "Prometheus exporter for Kafka consumer-group backlog and lag age (Confluent Platform 7.9+)"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

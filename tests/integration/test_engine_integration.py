@@ -1,8 +1,9 @@
 """Cycle-engine behaviour end to end against a real cluster.
 
-Multiple groups/topics with slow, stopped, caught-up, and fast consumers; a
-stopped consumer's +Inf drain time holding beyond `MAX_PAIR_SKEW_SECONDS`; a restart replaying
-from the beginning into a fresh warmup; and fail-closed/grace-mode behaviour on complete failure.
+Multiple groups/topics with slow, stopped, caught-up, and fast consumers; a stopped
+consumer's lag age growing every cycle beyond `MAX_PAIR_SKEW_SECONDS`; a restart replaying from
+the beginning into a fresh warmup and then growing "at least" values; and fail-closed/grace-mode
+behaviour on complete failure.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import pytest
 from confluent_kafka import Consumer, Producer
@@ -43,7 +45,6 @@ def _settings(**overrides: object) -> Settings:
         "allow_pair_skew_below_recommended": False,
         "fail_closed": True,
         "snapshot_grace_seconds": 0,
-        "max_drain_time_seconds": 2592000,
         "lag_age_fine_history_seconds": 3600,
         "lag_age_coarse_step_seconds": 900,
         "lag_age_max_history_seconds": 43200,
@@ -194,6 +195,7 @@ class _SpeedGroups:
 class _SpeedScenario:
     result: cycle.CycleResult
     backlog_history: dict[str, list[int]]
+    stopped_ages: list[float]
 
 
 def _drive_speed_scenario(
@@ -202,6 +204,7 @@ def _drive_speed_scenario(
     """Run 8 rounds (~80 s) of production and per-group consumption, recording each round's
     fast/stopped backlog so trend assertions don't depend on a single snapshot."""
     backlog_history: dict[str, list[int]] = {"fast": [], "stopped": []}
+    stopped_ages: list[float] = []
     result = None
     produced_a = 0
     for round_ in range(8):
@@ -223,19 +226,40 @@ def _drive_speed_scenario(
             backlog_history["fast"].append(fast_key.raw_backlog)
         if stopped_key is not None and stopped_key.raw_backlog is not None:
             backlog_history["stopped"].append(stopped_key.raw_backlog)
+        if stopped_key is not None and stopped_key.lag_age_seconds is not None:
+            stopped_ages.append(stopped_key.lag_age_seconds)
 
         if round_ < 7:
             time.sleep(settings.collection_interval_seconds)
 
     assert result is not None
-    return _SpeedScenario(result, backlog_history)
+    return _SpeedScenario(result, backlog_history, stopped_ages)
+
+
+def _assert_stopped_grows(
+    scenario: _SpeedScenario, settings: Settings, groups: _SpeedGroups
+) -> None:
+    """A stopped consumer's backlog only grows and its lag age rises every cycle; it fell behind
+    before the first observation, so its value is "at least" that old, never `stale`."""
+    key = scenario.result.business.keys[(groups.stopped.group_id, groups.topic_a, 0)]
+    assert key.state == KeyState.OK
+    assert key.raw_backlog is not None and key.raw_backlog > 0
+    assert key.capped is True
+    backlog = scenario.backlog_history["stopped"]
+    assert len(backlog) >= 2 and backlog == sorted(backlog)
+    ages = scenario.stopped_ages
+    assert len(ages) >= 6
+    assert all(b > a for a, b in pairwise(ages)), ages
+    assert ages[-1] > settings.max_pair_skew_seconds
+    aggregate = scenario.result.business.topics[(groups.stopped.group_id, groups.topic_a)]
+    assert (aggregate.lag_age_seconds, aggregate.lag_age_capped) == (key.lag_age_seconds, True)
 
 
 @pytest.mark.timeout(180)
 def test_consumer_speeds_and_pair_skew(admin: AdminClient) -> None:
     """Fast, slow, caught-up, and stopped consumers across two topics; the stopped consumer's
-    backlog drains to +Inf and stays there, never `stale`, well beyond `MAX_PAIR_SKEW_SECONDS`;
-    the aggregate for its topic inherits +Inf too, since one infinite key dominates."""
+    lag age grows every cycle, never `stale`, well beyond `MAX_PAIR_SKEW_SECONDS`, and its
+    topic's aggregate is at least as old as that partition."""
     with _topics(admin, 2) as (topic_a, topic_b):
         producer = Producer({"bootstrap.servers": bootstrap()})
         fast = _group_driver(topic_a, "fast")
@@ -255,30 +279,19 @@ def test_consumer_speeds_and_pair_skew(admin: AdminClient) -> None:
                 stopped_key = keys[(stopped.group_id, topic_a, 0)]
 
                 assert caught_up_key.raw_backlog == 0
-                assert caught_up_key.drain_time_seconds == 0.0
+                assert caught_up_key.lag_age_seconds == 0.0
 
                 assert slow_key.raw_backlog is not None and slow_key.raw_backlog > 0
-                assert slow_key.drain_time_seconds is not None
-                assert slow_key.drain_time_seconds not in (0.0, float("inf"))
+                assert slow_key.lag_age_seconds is not None and slow_key.lag_age_seconds > 0
 
                 # A fast consumer catches up on backlog it was already behind on.
                 assert len(backlog_history["fast"]) >= 2
                 assert backlog_history["fast"][-1] < backlog_history["fast"][0]
 
-                # A stopped consumer's backlog only grows, and once a baseline forms its rate is
-                # exactly zero, never negative, yielding a stable +Inf drain time.
-                assert stopped_key.state == KeyState.OK
-                assert stopped_key.raw_backlog is not None and stopped_key.raw_backlog > 0
-                assert stopped_key.drain_time_seconds == float("inf")
-                assert stopped_key.capped is False
-                assert len(backlog_history["stopped"]) >= 2
-                assert backlog_history["stopped"] == sorted(backlog_history["stopped"])
-
-                fast_aggregate = scenario.result.business.topics[(fast.group_id, topic_a)]
-                assert fast_key.drain_time_seconds != float("inf")  # sanity: only its own partition
-                stopped_aggregate = scenario.result.business.topics[(stopped.group_id, topic_a)]
-                assert stopped_aggregate.drain_time_seconds == float("inf")
-                assert fast_aggregate.drain_time_seconds != float("inf")
+                _assert_stopped_grows(scenario, settings, groups)
+                assert fast_key.lag_age_seconds is not None
+                assert stopped_key.lag_age_seconds is not None
+                assert fast_key.lag_age_seconds < stopped_key.lag_age_seconds
         finally:
             for driver in (fast, stopped, slow, caught_up):
                 driver.consumer.close()
@@ -286,8 +299,9 @@ def test_consumer_speeds_and_pair_skew(admin: AdminClient) -> None:
 
 @pytest.mark.timeout(180)
 def test_restart_replays_from_the_beginning_into_warmup(admin: AdminClient) -> None:
-    """A restart loses in-memory rate history but not the replayed position: the same backlog
-    is known immediately, yet the state is `warmup` again until a fresh baseline forms."""
+    """A restart loses the in-memory watermark history but not the replayed position: the same
+    backlog is known immediately, the first cycle is `warmup`, and the next reads an "at least"
+    value that grows from the restart."""
     with _topics(admin, 1) as (topic,):
         producer = Producer({"bootstrap.servers": bootstrap()})
         driver = _group_driver(topic, "restart")
@@ -310,7 +324,6 @@ def test_restart_replays_from_the_beginning_into_warmup(admin: AdminClient) -> N
                 result = cycle.run_cycle(ctx1)
                 assert result is not None
                 pre_restart_key = result.business.keys[(driver.group_id, topic, 0)]
-                # A full baseline (>= 60 s) has had time to form.
                 assert pre_restart_key.state == KeyState.OK
                 assert pre_restart_key.raw_backlog == 1
 
@@ -334,11 +347,18 @@ def test_restart_replays_from_the_beginning_into_warmup(admin: AdminClient) -> N
 
                 # Replay recovers the same position (backlog) right away...
                 assert post_restart_key.raw_backlog == pre_restart_key.raw_backlog
-                # ...but the rate baseline is gone: warmup, not ok, despite an identical backlog.
+                # ...but the history is gone: warmup on the first observation...
                 assert post_restart_key.state == KeyState.WARMUP
-                assert post_restart_key.drain_time_seconds is None
+                assert post_restart_key.lag_age_seconds is None
                 # Readiness does not depend on any one key's business state.
                 assert publisher.is_ready(time.monotonic())
+
+                # ...then a lower bound that grows from the restart.
+                time.sleep(settings.collection_interval_seconds)
+                next_key = cycle.run_cycle(ctx2).business.keys[(driver.group_id, topic, 0)]
+                assert next_key.state == KeyState.OK
+                assert next_key.capped is True
+                assert next_key.lag_age_seconds is not None and next_key.lag_age_seconds > 0
         finally:
             driver.consumer.close()
 

@@ -15,7 +15,7 @@
   },
   "links": [
     {
-      "title": "Kafka consumer backlog drain time",
+      "title": "Kafka consumer backlog and lag age",
       "type": "link",
       "icon": "dashboard",
       "url": "/d/kafka-backlog-drain"

@@ -35,7 +35,6 @@ class Settings:
     allow_pair_skew_below_recommended: bool
     fail_closed: bool
     snapshot_grace_seconds: float
-    max_drain_time_seconds: float
     lag_age_fine_history_seconds: float
     lag_age_coarse_step_seconds: float
     lag_age_max_history_seconds: float
@@ -233,17 +232,14 @@ def _load_lag_age_history(env: Mapping[str, str], interval: float) -> tuple[floa
     return fine, step, maximum
 
 
-def _load_size_limits(env: Mapping[str, str]) -> tuple[float, int, int]:
-    max_drain_time = _parse_float(env, "MAX_DRAIN_TIME_SECONDS", 2592000)
-    if not max_drain_time > 0:
-        raise ConfigError(f"MAX_DRAIN_TIME_SECONDS must be > 0, got {max_drain_time}")
+def _load_size_limits(env: Mapping[str, str]) -> tuple[int, int]:
     max_group_partitions = _parse_int(env, "MAX_GROUP_PARTITIONS", 50000)
     if not max_group_partitions > 0:
         raise ConfigError(f"MAX_GROUP_PARTITIONS must be > 0, got {max_group_partitions}")
     state_gc_cycles = _parse_int(env, "STATE_GC_CYCLES", 20)
     if not state_gc_cycles >= 2:
         raise ConfigError(f"STATE_GC_CYCLES must be >= 2, got {state_gc_cycles}")
-    return max_drain_time, max_group_partitions, state_gc_cycles
+    return max_group_partitions, state_gc_cycles
 
 
 _FilterLists = tuple[
@@ -440,7 +436,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     batch_size, batches_in_flight = _load_watermark_limits(env)
     max_pair_skew, allow_skew_override = _load_pair_skew(env, interval)
     fail_closed, snapshot_grace = _load_failure_mode(env)
-    max_drain_time, max_group_partitions, state_gc_cycles = _load_size_limits(env)
+    max_group_partitions, state_gc_cycles = _load_size_limits(env)
     fine_history, coarse_step, max_history = _load_lag_age_history(env, interval)
     group_allowlist, group_denylist, topic_allowlist, topic_denylist = _load_filters(env)
     diagnostic_metrics_enabled = _parse_bool(env, "DIAGNOSTIC_METRICS_ENABLED", False)
@@ -469,7 +465,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         allow_pair_skew_below_recommended=allow_skew_override,
         fail_closed=fail_closed,
         snapshot_grace_seconds=snapshot_grace,
-        max_drain_time_seconds=max_drain_time,
         lag_age_fine_history_seconds=fine_history,
         lag_age_coarse_step_seconds=coarse_step,
         lag_age_max_history_seconds=max_history,

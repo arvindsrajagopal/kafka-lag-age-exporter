@@ -95,13 +95,13 @@ Lifecycle
 
 Producer (per topic)
   producer rate <topic|all> <n>     records/s                    [lag grows if above consume rate]
-  producer stop|start <topic|all>   stop | restore default rate  [lag stops growing; drain time falls]
+  producer stop|start <topic|all>   stop | restore default rate  [lag stops growing; lag age falls]
   producer burst <topic> <n>        one-off n records at full speed (CP perf tool)  [lag spike, then drains]
 
 Consumer (per group)
-  consumer rate <group|all> <n|max> processing records/s       [slow: large drain time; a week or more shows as "≥ 1 week"]
-  consumer pause|resume <group|all> stop / restart processing  [pause: drain time +Inf within ~60 s, state ok]
-  consumer commits on|off <group|all> keep consuming, stop committing  [+Inf, same as stopped]
+  consumer rate <group|all> <n|max> processing records/s       [slow: lag age climbs; 12 h or more shows as "≥ 12 h"]
+  consumer pause|resume <group|all> stop / restart processing  [pause: lag age grows every cycle, state ok]
+  consumer commits on|off <group|all> keep consuming, stop committing  [lag age grows, same as stopped]
   consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: state reset, lag jumps]
 
 Cross-check
@@ -116,7 +116,7 @@ Failures
   acl revoke|restore <exporter-offsets|exporter-group|exporter-topics>
                                [revoke: auth errors, exporter not ready; restore: recovers]
   exporter restart|stop|start|logs [a|b]   both shards, or one
-                               [restart: bootstrap replay, then warmup ~60 s before drain times;
+                               [restart: bootstrap replay, then growing "at least" lag ages;
                                 stop one: the dashboard's Exporter panel shows Not ready]
 
 Security
