@@ -104,7 +104,7 @@ def _topic_families(business: BusinessSnapshot, cluster: str) -> Iterator[Metric
     )
     reset_total = CounterMetricFamily(
         f"{_NAMESPACE}_offset_reset_total",
-        "Events: committed offset ahead of high watermark.",
+        "Offset rewinds and offsets past the high watermark.",
         labels=_TOPIC_LABELS,
     )
     for group_topic, aggregate in sorted(business.topics.items()):

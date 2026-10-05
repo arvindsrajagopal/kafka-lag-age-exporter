@@ -122,8 +122,8 @@ wins:
 - Only a valid high watermark adds to the history; a failed one, or a key whose barrier failed
   (never queried), adds nothing, and an unknown-topic answer drops it. A lower high watermark
   (topic recreated) restarts it.
-- Each time a key enters `reset` (committed offset ahead of the high watermark) is counted once
-  in `offset_reset_total`.
+- `offset_reset_total` counts each time a key's committed offset moves backwards (a rewound
+  group; its lag age stays valid) or enters `reset` (ahead of the high watermark), once per partition and event.
 - A group's topic lag age is its worst partition, "at least" if any partition is, and missing if
   any partition is missing.
 - A key is removed on a tombstone, or after `STATE_GC_CYCLES` (20) "unknown topic" answers with no

@@ -142,6 +142,10 @@ class StreamState:
         key = (group, topic, partition)
         existing = self._keys.get(key)
         if existing is not None:
+            # A rewound group: counted here, on every commit, so a fast catch-up cannot hide it;
+            # only after the key's first cut, so bootstrap replay never counts old history.
+            if existing.cut_offset is not None and offset < existing.latest_committed_offset:
+                self.record_offset_reset(group, topic)
             existing.latest_committed_offset = offset
             existing.decode_error = False  # a decodable commit recovers the key
             if existing.coordinator_partition != coordinator_partition:
@@ -185,7 +189,7 @@ class StreamState:
             state.decode_error = True
 
     def record_offset_reset(self, group: str, topic: str) -> None:
-        """Count one reset/truncation event for `(group, topic)`. Call under
+        """Count one reset event (a rewind or a truncation) for `(group, topic)`. Call under
         `condition`.
         """
         key = (group, topic)

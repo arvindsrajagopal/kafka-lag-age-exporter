@@ -247,8 +247,8 @@ def test_decode_error_key_is_stale_and_recovers_on_next_commit() -> None:
     assert result.business.keys[("g", "t", 0)].state != KeyState.STALE
 
 
-def test_backward_movement_is_not_a_reset_event() -> None:
-    """A group rewound behind the topic's end just reads its age from the history."""
+def test_backward_movement_counts_one_reset_and_keeps_a_valid_lag_age() -> None:
+    """A group rewound behind the topic's end is counted once and reads its age from the history."""
     state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
@@ -261,7 +261,11 @@ def test_backward_movement_is_not_a_reset_event() -> None:
 
     key = result.business.keys[("g", "t", 0)]
     assert (key.state, key.raw_backlog, key.capped) == (KeyState.OK, 150, True)
-    assert state.offset_reset_total("g", "t") == 0
+    assert state.offset_reset_total("g", "t") == 1
+    assert result.business.topics[("g", "t")].reset_total == 1
+
+    cycle.run_cycle(ctx)  # no further movement: not a new event
+    assert state.offset_reset_total("g", "t") == 1
 
 
 def test_truncation_increments_reset_counter_once_while_held() -> None:

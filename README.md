@@ -304,7 +304,7 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 | `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
 | `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
 | `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
-| `offset_reset_total` (per group-topic) | Committed offset ahead of the high watermark, once per event |
+| `offset_reset_total` (per group-topic) | Committed offset moved backwards, or ahead of the high watermark; once per partition and event |
 | `committed_offset`, `high_watermark`, `pair_skew_seconds`, `committed_offset_age_seconds`, `watermark_age_seconds`, `offsets_valid_as_of_timestamp_seconds`, `watermark_observed_timestamp_seconds` | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
 
 A missing value is never zero: `stale`, `unavailable` and `reset` (committed offset ahead of the

@@ -262,6 +262,35 @@ def test_apply_commit_clears_decode_error_on_recovery() -> None:
     assert state.get("g", "t", 0).decode_error is False  # type: ignore[union-attr]
 
 
+def test_a_commit_that_lowers_the_offset_counts_one_reset() -> None:
+    state = StreamState(max_group_partitions=10)
+    state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
+    state.apply_commit("g", "t", 0, offset=10, coordinator_partition=0)  # replayed: before a cut
+    state.cut_partition(0)
+    assert state.offset_reset_total("g", "t") == 0
+
+    for offset in (10, 120):  # equal, then higher: progress, not a rewind
+        state.apply_commit("g", "t", 0, offset=offset, coordinator_partition=0)
+    assert state.offset_reset_total("g", "t") == 0
+
+    state.apply_commit("g", "t", 0, offset=40, coordinator_partition=0)  # rewound
+    state.apply_commit("g", "t", 0, offset=40, coordinator_partition=0)  # re-committed: same event
+    state.apply_commit("g", "t", 0, offset=500, coordinator_partition=0)  # caught up at once
+    assert state.offset_reset_total("g", "t") == 1
+
+
+def test_a_readmitted_key_starts_without_a_previous_cut() -> None:
+    state = StreamState(max_group_partitions=10)
+    state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
+    state.cut_partition(0)
+    state.delete("g", "t", 0)
+
+    state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)  # re-admitted: no cut yet
+    state.apply_commit("g", "t", 0, offset=1, coordinator_partition=0)
+
+    assert state.offset_reset_total("g", "t") == 0
+
+
 def test_a_reset_event_counts_only_for_a_key_with_a_cut() -> None:
     """A key re-admitted since the cycle's scan has no cut and is not the key the event was on."""
     state = StreamState(max_group_partitions=10)

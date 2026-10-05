@@ -102,7 +102,7 @@ Consumer (per group)
   consumer rate <group|all> <n|max> processing records/s       [slow: lag age climbs; 12 h or more shows as "≥ 12 h"]
   consumer pause|resume <group|all> stop / restart processing  [pause: lag age grows every cycle, state ok]
   consumer commits on|off <group|all> keep consuming, stop committing  [lag age grows, same as stopped]
-  consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: state reset, lag jumps]
+  consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: lag jumps, offset_reset_total +1 per partition]
 
 Cross-check
   describe <group>                   Kafka's own committed offsets and lag for a group (kafka-consumer-groups)

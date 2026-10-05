@@ -40,7 +40,7 @@ kafka_backlog_drain_topic_lag_age_seconds{cluster="cl",consumer_group="g",topic=
 # HELP kafka_backlog_drain_topic_lag_age_capped 1 when topic_lag_age_seconds is a lower bound.
 # TYPE kafka_backlog_drain_topic_lag_age_capped gauge
 kafka_backlog_drain_topic_lag_age_capped{cluster="cl",consumer_group="g",topic="t"} 0.0
-# HELP kafka_backlog_drain_offset_reset_total Events: committed offset ahead of high watermark.
+# HELP kafka_backlog_drain_offset_reset_total Offset rewinds and offsets past the high watermark.
 # TYPE kafka_backlog_drain_offset_reset_total counter
 kafka_backlog_drain_offset_reset_total{cluster="cl",consumer_group="g",topic="t"} 0.0
 # HELP kafka_backlog_drain_state Diagnostic: the resolved state for this key (not a business value).

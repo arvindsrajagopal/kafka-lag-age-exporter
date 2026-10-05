@@ -70,7 +70,7 @@ Principals come from the certificate CN: `exporter` (only the ACLs in the README
 | `./lab consumer rate payments-service 50` | backlog builds and lag age climbs while the group falls further behind |
 | `./lab consumer pause orders-processor` | lag age grows by about 15 s every cycle: yellow after a minute, red after an hour; state stays `ok` |
 | `./lab consumer commits off inventory-sync` | same as paused: the committed offset stops moving, so lag age grows |
-| `./lab consumer reset clickstream earliest` | lag jumps to the full topic size |
+| `./lab consumer reset clickstream earliest` | lag jumps to the full topic size, lag age reads "at least" the exporter's history age, `offset_reset_total` +1 per rewound partition |
 | `./lab producer burst clicks 200000` | lag spike, then drains |
 | `./lab perf producer orders 100000 5000` | CP `kafka-producer-perf-test` load |
 | `./lab broker stop 2` / `start 2` | partitions move leaders; possible brief stale keys |
