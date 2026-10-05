@@ -251,6 +251,9 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `MAX_PAIR_SKEW_SECONDS` | max(30, 2 × interval) | ≥ 2 × interval unless `ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true` |
 | `FAIL_CLOSED` / `SNAPSHOT_GRACE_SECONDS` | `true` / `0` | `FAIL_CLOSED=false` requires a grace above 0 |
 | `MAX_DRAIN_TIME_SECONDS` | `2592000` (30 days) | Ceiling, flagged by `..._time_capped` |
+| `LAG_AGE_FINE_HISTORY_SECONDS` | `3600` | Watermark history kept at every cycle; ≥ 4 × interval and ≤ max history |
+| `LAG_AGE_COARSE_STEP_SECONDS` | `900` | Spacing of older history, interval – fine history; lag ages older than the fine history read up to one step high |
+| `LAG_AGE_MAX_HISTORY_SECONDS` | `43200` (12 h) | Fine history – 7 days; older lag ages read "at least" this. The three together may keep at most 2000 entries per topic-partition |
 | `MAX_GROUP_PARTITIONS` | `50000` | Keys per instance; new keys beyond it are rejected, never evicting |
 | `STATE_GC_CYCLES` | `20` | ≥ 2 |
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |

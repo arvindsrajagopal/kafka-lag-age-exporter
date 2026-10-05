@@ -1,5 +1,5 @@
-"""The docs state the real defaults: every `SETTING (value)` and `SETTING = value` in
-docs/design.md and README.md must match what `config.py` actually loads."""
+"""The docs match `config.py`: every stated default is the real one, the README documents every
+setting, and no operator-facing file names a setting that does not exist."""
 
 from __future__ import annotations
 
@@ -16,6 +16,11 @@ _DOCS = {"docs/design.md": 6, "README.md": 8}  # each document's minimum stated 
 _IN_PARENS = re.compile(r"`([A-Z][A-Z0-9_]{5,})` \(([^)]*)\)")  # tables: `NAME` (15)
 _ASSIGNED = re.compile(r"\b([A-Z][A-Z0-9_]{5,}) = ([0-9][0-9.]*)")  # diagrams: NAME = 5000
 _FIRST_VALUE = re.compile(r"\btrue\b|\bfalse\b|[0-9][0-9.]*")
+# Names shaped like exporter settings; `KAFKA_*` pass-through properties are allowed separately.
+_SETTING_LIKE = re.compile(
+    r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:SECONDS|MS|CYCLES|PARTITIONS|ENABLED|SIZE|FLIGHT"
+    r"|ALLOWLIST|DENYLIST|RECOMMENDED|CLOSED|HOST|PORT|FILE|LEVEL|NAME|ID))\b"
+)
 
 
 @pytest.fixture
@@ -57,6 +62,41 @@ def _as_number_or_bool(raw: str) -> object:
     if raw in ("true", "false"):
         return raw == "true"
     return float(raw)
+
+
+def _setting_names() -> set[str]:
+    return {field.name.upper() for field in dataclasses.fields(config.Settings)}
+
+
+def _documents() -> list[Path]:
+    deploy = [
+        path
+        for path in sorted((_ROOT / "deploy").rglob("*"))
+        if path.is_file() and path.suffix in {".md", ".yaml", ".service", ".py", ".json"}
+    ]
+    return [_ROOT / "README.md", _ROOT / "docs/design.md", *deploy]
+
+
+def test_readme_configuration_lists_every_setting() -> None:
+    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Configuration", 1)[1].split("\n## ", 1)[0]
+
+    missing = sorted(name for name in _setting_names() if not re.search(rf"`{name}\b", section))
+
+    assert not missing, f"README Configuration does not document: {missing}"
+
+
+def test_docs_and_deploy_files_name_only_real_settings() -> None:
+    """A renamed or removed setting must not linger in any operator-facing file."""
+    known = _setting_names()
+    stale = [
+        f"{path.relative_to(_ROOT)}: {name}"
+        for path in _documents()
+        for name in sorted(set(_SETTING_LIKE.findall(path.read_text(encoding="utf-8"))))
+        if name not in known and not name.startswith("KAFKA_")
+    ]
+
+    assert not stale, stale
 
 
 @pytest.mark.parametrize(("doc", "minimum"), _DOCS.items())

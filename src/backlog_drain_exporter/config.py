@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+_MAX_HISTORY_LIMIT_SECONDS = 604800  # 7 days
+_MAX_HISTORY_ENTRIES = 2000  # keeps per-topic-partition history memory bounded
 
 
 class ConfigError(Exception):
@@ -32,6 +36,9 @@ class Settings:
     fail_closed: bool
     snapshot_grace_seconds: float
     max_drain_time_seconds: float
+    lag_age_fine_history_seconds: float
+    lag_age_coarse_step_seconds: float
+    lag_age_max_history_seconds: float
     max_group_partitions: int
     state_gc_cycles: int
     group_allowlist: tuple[re.Pattern[str], ...]
@@ -188,6 +195,42 @@ def _load_failure_mode(env: Mapping[str, str]) -> tuple[bool, float]:
             f"SNAPSHOT_GRACE_SECONDS must be > 0 when FAIL_CLOSED=false, got {snapshot_grace}"
         )
     return fail_closed, snapshot_grace
+
+
+def lag_age_history_entry_bound(
+    interval: float, fine_history: float, coarse_step: float, max_history: float
+) -> int:
+    """Most entries one topic-partition's watermark history can hold."""
+    fine = math.ceil(fine_history / interval)
+    coarse = 2 * math.ceil((max_history - fine_history) / coarse_step)
+    return fine + coarse + 3
+
+
+def _load_lag_age_history(env: Mapping[str, str], interval: float) -> tuple[float, float, float]:
+    fine = _parse_float(env, "LAG_AGE_FINE_HISTORY_SECONDS", 3600)
+    step = _parse_float(env, "LAG_AGE_COARSE_STEP_SECONDS", 900)
+    maximum = _parse_float(env, "LAG_AGE_MAX_HISTORY_SECONDS", 43200)
+    if not fine >= 4 * interval:
+        raise ConfigError(
+            "LAG_AGE_FINE_HISTORY_SECONDS must be >= 4 x COLLECTION_INTERVAL_SECONDS "
+            f"({4 * interval}), got {fine}"
+        )
+    if fine > maximum:
+        raise ConfigError(
+            f"LAG_AGE_FINE_HISTORY_SECONDS ({fine}) must be <= LAG_AGE_MAX_HISTORY_SECONDS "
+            f"({maximum})"
+        )
+    _check_range("LAG_AGE_MAX_HISTORY_SECONDS", maximum, fine, _MAX_HISTORY_LIMIT_SECONDS)
+    _check_range("LAG_AGE_COARSE_STEP_SECONDS", step, interval, fine)
+    bound = lag_age_history_entry_bound(interval, fine, step, maximum)
+    if bound > _MAX_HISTORY_ENTRIES:
+        raise ConfigError(
+            "LAG_AGE_FINE_HISTORY_SECONDS, LAG_AGE_COARSE_STEP_SECONDS and "
+            f"LAG_AGE_MAX_HISTORY_SECONDS allow {bound} watermark history entries per "
+            f"topic-partition, above the limit of {_MAX_HISTORY_ENTRIES}; raise the coarse step "
+            "or lower the maximum history"
+        )
+    return fine, step, maximum
 
 
 def _load_size_limits(env: Mapping[str, str]) -> tuple[float, int, int]:
@@ -398,6 +441,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     max_pair_skew, allow_skew_override = _load_pair_skew(env, interval)
     fail_closed, snapshot_grace = _load_failure_mode(env)
     max_drain_time, max_group_partitions, state_gc_cycles = _load_size_limits(env)
+    fine_history, coarse_step, max_history = _load_lag_age_history(env, interval)
     group_allowlist, group_denylist, topic_allowlist, topic_denylist = _load_filters(env)
     diagnostic_metrics_enabled = _parse_bool(env, "DIAGNOSTIC_METRICS_ENABLED", False)
     (
@@ -426,6 +470,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         fail_closed=fail_closed,
         snapshot_grace_seconds=snapshot_grace,
         max_drain_time_seconds=max_drain_time,
+        lag_age_fine_history_seconds=fine_history,
+        lag_age_coarse_step_seconds=coarse_step,
+        lag_age_max_history_seconds=max_history,
         max_group_partitions=max_group_partitions,
         state_gc_cycles=state_gc_cycles,
         group_allowlist=group_allowlist,
