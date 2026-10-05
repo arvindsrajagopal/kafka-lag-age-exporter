@@ -1,9 +1,10 @@
-"""Group-partition state, GC, capacity."""
+"""Group-partition state, per-topic-partition watermark history, GC, capacity."""
 
 from __future__ import annotations
 
 import math
 import threading
+from array import array
 from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,6 +15,76 @@ from backlog_drain_exporter.engine import NO_RATE_STATES, KeyState
 def ring_buffer_capacity(collection_interval_seconds: float) -> int:
     """Fixed sample-buffer capacity for one key: 7 at the 15 s default."""
     return math.ceil((60 + 2 * collection_interval_seconds) / collection_interval_seconds) + 1
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryLimits:
+    """The three lag-age history settings, in seconds."""
+
+    fine_history_seconds: float = 3600
+    coarse_step_seconds: float = 900
+    max_history_seconds: float = 43200
+
+
+class WatermarkHistory:
+    """One topic-partition's `(high_watermark, seen_at)` entries plus `started_at`.
+
+    `seen_at` is the last observation at that watermark, so an idle partition holds one entry
+    whose time keeps moving forward. Two parallel arrays keep memory compact.
+    """
+
+    __slots__ = ("_thinned", "seen", "started_at", "watermarks")
+
+    def __init__(self, high_watermark: int, seen_at: float) -> None:
+        self._restart(high_watermark, seen_at)
+
+    def __len__(self) -> int:
+        return len(self.seen)
+
+    def _restart(self, high_watermark: int, seen_at: float) -> None:
+        self.watermarks = array("q", [high_watermark])
+        self.seen = array("d", [seen_at])
+        self.started_at = seen_at
+        self._thinned = 0  # entries [0, _thinned) have already been thinned
+
+    def observe(self, high_watermark: int, seen_at: float, limits: HistoryLimits) -> int:
+        """Add one valid watermark result; returns the change in entry count."""
+        before = len(self.seen)
+        if high_watermark < self.watermarks[-1]:  # topic recreated: start again
+            self._restart(high_watermark, seen_at)
+            return 1 - before
+        if high_watermark == self.watermarks[-1]:
+            self.seen[-1] = seen_at
+        else:
+            self.watermarks.append(high_watermark)
+            self.seen.append(seen_at)
+        self._thin(seen_at - limits.fine_history_seconds, limits.coarse_step_seconds)
+        self._expire(seen_at - limits.max_history_seconds)
+        return len(self.seen) - before
+
+    def _thin(self, fine_start: float, step: float) -> None:
+        """Oldest first, drop an older entry whose neighbours are at most `step` apart.
+
+        Each entry is checked as it ages past `fine_start`, against its neighbours then; a
+        kept entry's neighbours only move further apart afterwards, so the result leaves no
+        older entry that could still be dropped. The oldest entry is never dropped.
+        """
+        seen, i = self.seen, max(self._thinned, 2)
+        while i < len(seen) and seen[i - 1] < fine_start:  # seen[i - 1] is the candidate
+            if seen[i] - seen[i - 2] <= step:
+                del self.watermarks[i - 1]
+                del seen[i - 1]
+            else:
+                i += 1
+        self._thinned = i
+
+    def _expire(self, max_start: float) -> None:
+        """Drop entries older than the maximum history, keeping the newest of them."""
+        seen = self.seen
+        while len(seen) >= 2 and seen[1] < max_start:
+            del self.watermarks[0]
+            del seen[0]
+            self._thinned = max(0, self._thinned - 1)
 
 
 @dataclass
@@ -38,11 +109,16 @@ class StreamState:
         max_group_partitions: int = 50_000,
         collection_interval_seconds: float = 15,
         state_gc_cycles: int = 20,
+        history_limits: HistoryLimits | None = None,
     ) -> None:
         self.condition = threading.Condition()
         self._keys: dict[tuple[str, str, int], GroupPartitionState] = {}
         self._partition_keys: dict[int, set[tuple[str, str, int]]] = defaultdict(set)
         self._group_topic_counts: dict[tuple[str, str], int] = {}
+        self._topic_partition_counts: dict[tuple[str, int], int] = {}
+        self._histories: dict[tuple[str, int], WatermarkHistory] = {}
+        self._history_limits = history_limits or HistoryLimits()
+        self.watermark_history_entries = 0
         self._offset_reset_totals: dict[tuple[str, str], int] = {}
         self._pending_emptied_group_topics: set[tuple[str, str]] = set()
         self.max_group_partitions = max_group_partitions
@@ -97,6 +173,10 @@ class StreamState:
         self._index_key(key, coordinator_partition)
         group_topic = (group, topic)
         self._group_topic_counts[group_topic] = self._group_topic_counts.get(group_topic, 0) + 1
+        topic_partition = (topic, partition)
+        self._topic_partition_counts[topic_partition] = (
+            self._topic_partition_counts.get(topic_partition, 0) + 1
+        )
 
     def record_sample(self, group: str, topic: str, partition: int, cut_at: float) -> None:
         """Append a sample of the key's current committed offset at a barrier cut.
@@ -185,7 +265,7 @@ class StreamState:
         if removed is None:
             return None
         self._unindex_key(key, removed.coordinator_partition)
-        if self._untrack_group_topic(group, topic):
+        if self._untrack_key(group, topic, partition):
             return (group, topic)
         return None
 
@@ -213,12 +293,51 @@ class StreamState:
                 if gp_state.unknown_topic_gc_cycles >= self._state_gc_cycles:
                     del self._keys[key]
                     self._unindex_key(key, gp_state.coordinator_partition)
-                    if self._untrack_group_topic(group, topic):
+                    if self._untrack_key(group, topic, partition):
                         emptied.append((group, topic))
                 continue
             if topic_partition in answered_topic_partitions:
                 gp_state.unknown_topic_gc_cycles = 0
         return emptied
+
+    def _untrack_key(self, group: str, topic: str, partition: int) -> bool:
+        """Bookkeeping for one removed key; returns whether its `(group, topic)` emptied.
+
+        Every key removal routes here, so a topic-partition's history goes with its last key.
+        """
+        topic_partition = (topic, partition)
+        remaining = self._topic_partition_counts[topic_partition] - 1
+        if remaining <= 0:
+            del self._topic_partition_counts[topic_partition]
+            history = self._histories.pop(topic_partition, None)
+            if history is not None:
+                self.watermark_history_entries -= len(history)
+        else:
+            self._topic_partition_counts[topic_partition] = remaining
+        return self._untrack_group_topic(group, topic)
+
+    def observe_watermark(
+        self, topic: str, partition: int, high_watermark: int, seen_at: float
+    ) -> None:
+        """Add one valid watermark result to its topic-partition's history.
+
+        Ignored for a topic-partition with no monitored key left. Call under `condition`.
+        """
+        topic_partition = (topic, partition)
+        if topic_partition not in self._topic_partition_counts:
+            return
+        history = self._histories.get(topic_partition)
+        if history is None:
+            self._histories[topic_partition] = WatermarkHistory(high_watermark, seen_at)
+            self.watermark_history_entries += 1
+            return
+        self.watermark_history_entries += history.observe(
+            high_watermark, seen_at, self._history_limits
+        )
+
+    def watermark_history(self, topic: str, partition: int) -> WatermarkHistory | None:
+        """A topic-partition's history, if it has one. Call under `condition`."""
+        return self._histories.get((topic, partition))
 
     def _untrack_group_topic(self, group: str, topic: str) -> bool:
         """Decrement the `(group, topic)` key count; return whether it just reached zero.
@@ -256,7 +375,7 @@ class StreamState:
         emptied: list[tuple[str, str]] = []
         for group, topic, partition in stale_keys:
             del self._keys[(group, topic, partition)]
-            if self._untrack_group_topic(group, topic):
+            if self._untrack_key(group, topic, partition):
                 emptied.append((group, topic))
         return emptied
 
