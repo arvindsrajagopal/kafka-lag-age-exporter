@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -171,33 +173,67 @@ def _lag_age_field(panel: dict[str, Any]) -> dict[str, Any]:
     return defaults
 
 
-def _value_ranges(field: dict[str, Any]) -> list[tuple[float, float, str, str]]:
-    ranges = [m["options"] for m in field["mappings"]]
-    return [
-        (r["from"], r["to"], r["result"]["text"], r["result"].get("color", ""))
-        for r in ranges
-        if r["result"]["text"]
-    ]
-
-
 def test_every_lag_age_panel_shows_one_value_rule() -> None:
-    """The real value below the maximum history, "≥ 12 h" (red) at it: the same raw query, mapping,
-    unit, automatic decimals and wording in all four lag-age panels."""
+    """The real value everywhere, the same unit, automatic decimals and wording; no value mapping
+    stands in for "at least", which comes from the exporter's own flag instead."""
     generator = _generator()
-    expected = [(generator.MAX_HISTORY, 1e300, "≥ 12 h", "red")]
     panels = _lag_age_panels()
 
     assert sorted(p["type"] for p in panels) == ["bargauge", "table", "timeseries", "timeseries"]
     for panel in panels:
         for target in panel["targets"]:
-            assert "clamp_max(" not in target["expr"] and "Inf" not in target["expr"], panel[
-                "title"
-            ]
+            expr = target["expr"]
+            assert "clamp_max(" not in expr and "Inf" not in expr, panel["title"]
         field = _lag_age_field(panel)
-        assert _value_ranges(field) == expected, panel["title"]
+        texts = [m["options"]["result"]["text"] for m in field.get("mappings", [])]
+        assert all(text == "" for text in texts), panel["title"]  # only the symlog tick blank
         assert field["unit"] == "s" and "decimals" not in field, panel["title"]
         assert generator.VALUE_NOTE in panel["description"], panel["title"]
         assert generator.GAP_NOTE in panel["description"], panel["title"]
+
+
+def test_lower_bounds_are_marked_from_the_capped_flag_in_every_lag_age_panel() -> None:
+    """Gauge rows and chart legends read "(at least)" and charts draw those lines dashed, for any
+    configured maximum and after a restart; the table has its own column."""
+    for panel in _lag_age_panels():
+        expr = panel["targets"][0]["expr"]
+        if panel["type"] == "table":
+            continue
+        assert "lag_age_capped{" in expr and '"bound", " (at least)"' in expr, panel["title"]
+        assert panel["targets"][0]["legendFormat"].endswith("{{bound}}"), panel["title"]
+        if panel["type"] == "timeseries":
+            (override,) = panel["fieldConfig"]["overrides"]
+            assert override["matcher"] == {"id": "byRegexp", "options": r".*\(at least\)$"}
+            assert override["properties"][0]["id"] == "custom.lineStyle", panel["title"]
+
+
+def test_a_tuned_dashboard_follows_the_collection_interval() -> None:
+    """`--interval` prints a copy with a four-interval healthy band; the file keeps 15 s."""
+    tuned = subprocess.run(  # noqa: S603 - this repo's own generator
+        [sys.executable, str(_GRAFANA / "gen_dashboard.py"), "--interval", "30"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    panels = _all_panels(json.loads(tuned.stdout)["panels"])
+    charts = [p for p in panels if "grey zone" in p["title"]]
+
+    assert charts
+    for chart in charts:
+        assert chart["fieldConfig"]["defaults"]["thresholds"]["steps"][1]["value"] == 120
+    assert _generator().HEALTHY == 60
+    assert _committed_text() == _generator().render()  # printing never touched the file
+
+
+def test_a_tuned_dashboard_rejects_an_interval_the_exporter_would_reject() -> None:
+    for interval in ("0", "4", "61", "nan"):
+        run = subprocess.run(  # noqa: S603 - this repo's own generator
+            [sys.executable, str(_GRAFANA / "gen_dashboard.py"), "--interval", interval],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert run.returncode == 2 and run.stdout == "", interval
 
 
 def test_lag_age_bar_gauge_and_table_share_one_colour_scale() -> None:
@@ -209,7 +245,7 @@ def test_lag_age_bar_gauge_and_table_share_one_colour_scale() -> None:
         steps = _lag_age_field(panel)["thresholds"]["steps"]
         assert [(s["color"], s["value"]) for s in steps] == [
             ("green", None),
-            ("yellow", generator.MINUTE),
+            ("yellow", generator.HEALTHY),
             ("orange", 15 * generator.MINUTE),
             ("red", generator.HOUR),
         ], panel["title"]
@@ -254,8 +290,9 @@ def test_operator_guide_describes_the_dashboard_as_built() -> None:
 
     for phrase in (
         "| under 1 minute |",
-        "| ≥ 12 h |",
-        "marked in the per-partition table",
+        "(at least)",
+        "--interval",
+        "are drawn dashed on charts",
         "one symlog axis",
         "2 px lines without points, at most one point per minute",
         "worst 20 once for the whole time range",

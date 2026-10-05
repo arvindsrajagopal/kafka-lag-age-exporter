@@ -63,19 +63,23 @@ Reading values:
   | under 1 minute | real value | green: healthy, caught up or a cycle or two behind (the grey zone on charts) |
   | 1 to under 15 minutes | real value | yellow |
   | 15 minutes to under 1 hour | real value | orange |
-  | 1 hour to under 12 hours | real value | red |
-  | 12 hours or more: the exporter's `LAG_AGE_MAX_HISTORY_SECONDS` maximum (default 12 h) | ≥ 12 h | red: the exact age is not known |
+  | 1 hour or more | real value | red |
 
   Lag age reads in steps of the collection interval and errs high: 0 when caught up, about one
   interval (15 s) a few records behind a busy partition. On charts each line keeps its own colour.
-- **"At least" values** (`lag_age_capped` 1) are marked in the per-partition table: after an
-  exporter restart, or at the maximum, the true age may be higher. The other panels show the
-  number only.
+  The healthy band is four collection intervals. If the exporter runs another
+  `COLLECTION_INTERVAL_SECONDS`, import a tuned copy instead:
+  `.venv/bin/python deploy/grafana/gen_dashboard.py --interval 30 > backlog-drain-30s.json`.
+- **"At least" values** (`lag_age_capped` 1: after an exporter restart, or at
+  `LAG_AGE_MAX_HISTORY_SECONDS`) read "(at least)" after the group/topic name in the bar gauge and
+  chart legends, are drawn dashed on charts, and have a "yes" in the table's "at least" column:
+  the true age may be higher.
 - **Lag-age charts** share one symlog axis: it fits the data up to the next power of ten
   (healthy values sit on a 0-10 s or 0-100 s axis) and draws 0, the normal caught-up value.
 - **Over-time charts** (lag age and lag) all draw 2 px lines without points, at most one point
   per minute, with a legend table on the right sorted by last value. Each picks its worst 20
-  once for the whole time range, so it never shows more than 20 lines.
+  once for the whole time range, so it never shows more than 20 group/topics or partitions; one
+  whose value turns "at least" continues as a second, dashed line.
 - **A missing value is never zero.**
   - Lag age is omitted while a partition is stale, unavailable or reset, and on a lagging
     partition's first observation (warmup); a caught-up partition always shows 0.

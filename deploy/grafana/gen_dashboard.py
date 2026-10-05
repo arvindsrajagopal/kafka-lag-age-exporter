@@ -1,11 +1,13 @@
 """Generates backlog-drain.json, the importable Grafana dashboard. Run from the repo
-root: .venv/bin/python deploy/grafana/gen_dashboard.py
+root: .venv/bin/python deploy/grafana/gen_dashboard.py. With `--interval SECONDS` (an exporter
+running a non-default COLLECTION_INTERVAL_SECONDS) it prints a dashboard tuned to it instead.
 
 Troubleshooting order, a data-source dropdown, Exporter/Cluster/group/topic filters on every
 query, and top-N limits so large clusters stay fast. Uses only the exporter's metrics. Health
 panels take the worst instance, so with several shards selected one unhealthy shard is never
 hidden."""
 
+import argparse
 import json
 from pathlib import Path
 from typing import Any
@@ -20,31 +22,51 @@ TOP = 20  # group/topics or partitions per chart; keeps large clusters readable 
 STAT_TEXT = 26
 STEP = "1m"  # over-time charts: 4x the default collection interval, bounding query cost
 LINE_STYLE = {"lineWidth": 2, "showPoints": "never"}
-# Lag age reads in collection-interval steps (15 s by default) and errs high, so a healthy group
-# reads 0 or one or two steps: under a minute is healthy. The exporter clamps lag age at its
-# maximum history (LAG_AGE_MAX_HISTORY_SECONDS, default 12 h); every panel labels that "≥ 12 h".
+# Lag age reads in collection-interval steps and errs high, so a healthy group reads 0 or a step
+# or two: up to four intervals (1 min at the default 15 s) is healthy. Values the exporter flags
+# as lower bounds (lag_age_capped) are marked "(at least)" from the metric itself, so the marking
+# holds for any LAG_AGE_MAX_HISTORY_SECONDS and also after an exporter restart.
 MINUTE = 60
 HOUR = 3600
-HEALTHY = MINUTE
-MAX_HISTORY = 12 * HOUR
+
+
+def _interval() -> float | None:
+    """The `--interval` argument when run as a script, else None (the committed defaults)."""
+    if __name__ != "__main__":
+        return None
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--interval", type=float, help="the exporter's COLLECTION_INTERVAL_SECONDS")
+    interval: float | None = parser.parse_args().interval
+    if interval is not None and not 5 <= interval <= 60:
+        parser.error("--interval must be 5-60, the exporter's allowed range")
+    return interval
+
+
+def _duration(seconds: float) -> str:
+    return f"{seconds / MINUTE:g} min" if seconds >= MINUTE else f"{seconds:g} s"
+
+
+INTERVAL_ARGUMENT = _interval()
+HEALTHY = 4 * (INTERVAL_ARGUMENT or 15)
 KEY = "cluster, instance, consumer_group, topic, partition"
 PAIR_KEY = "cluster, instance, consumer_group, topic"
 PAIR_LEGEND = "{{consumer_group}} / {{topic}}"
 GAP_NOTE = (" A missing lag age is never zero: it is omitted while a partition is stale, "
             "unavailable or reset, and on a lagging partition's first observation (warmup); a "
             "caught-up partition always shows 0. After an exporter restart, a group that was "
-            "already behind shows 'at least' values that grow until the exporter's history "
-            "reaches back to when it fell behind (the per-partition table marks them). A "
+            "already behind shows '(at least)' values that grow until the exporter's history "
+            "reaches back to when it fell behind. A "
             "group/topic is omitted when any of its partitions is. See Exporter internals.")
 LAG_GAP_NOTE = (" A missing backlog is never zero: it is omitted while a partition is stale or "
                 "unavailable, or its committed offset is ahead of the high watermark (reset); a "
                 "group/topic is omitted when any of its partitions is. Backlog is shown during "
                 "warmup.")
-VALUE_NOTE = (" Under 1 min (green; the grey zone on charts): healthy, caught up or a cycle or "
-              "two behind (lag age reads in steps of the collection interval and errs high). "
-              "Yellow from 1 min, orange from 15 min, red from 1 h. '≥ 12 h': at least the "
-              "exporter's maximum history (LAG_AGE_MAX_HISTORY_SECONDS, default 12 h); the exact "
-              "age is not known beyond it.")
+VALUE_NOTE = (f" Under {_duration(HEALTHY)} (green; the grey zone on charts): healthy, caught up "
+              "or a cycle or two behind (lag age reads in steps of the collection interval and errs "
+              f"high). Yellow from {_duration(HEALTHY)}, orange from 15 min, red from 1 h. "
+              "'(at least)' after a name: the exporter's history does not reach back far enough "
+              "(after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be "
+              "higher; such lines are dashed on charts.")
 panels: list[Json] = []
 _next_id = [1]
 
@@ -118,10 +140,7 @@ def variable(name: str, label: str, query: str, hide: int = 0, include_all: bool
             "current": {"text": "All", "value": "$__all"} if include_all else {}}
 
 
-LAG_AGE_MAPPINGS = [
-    {"type": "range", "options": {"from": MAX_HISTORY, "to": 1e300,
-                                  "result": {"text": "≥ 12 h", "color": "red", "index": 0}}}]
-LAG_AGE_THRESHOLDS = thresholds(("green", None), ("yellow", MINUTE), ("orange", 15 * MINUTE),
+LAG_AGE_THRESHOLDS = thresholds(("green", None), ("yellow", HEALTHY), ("orange", 15 * MINUTE),
                                 ("red", HOUR))
 HEALTHY_ZONE = thresholds(("rgba(150, 150, 150, 0.18)", None), ("transparent", HEALTHY))
 # Lag-age charts use a symlog axis: log cannot draw 0, the normal caught-up value, and a linear
@@ -129,8 +148,8 @@ HEALTHY_ZONE = thresholds(("rgba(150, 150, 150, 0.18)", None), ("transparent", H
 # (axisSoftMax is ignored), so the axis fits the data up to the next power of ten. min 0 keeps it
 # from padding below zero, and the blank mapping hides the "-1 s" mirror tick the symlog scale
 # still labels just under the plot.
-LAG_AGE_CHART = {"mappings": [*LAG_AGE_MAPPINGS, {"type": "range", "options": {
-                     "from": -1e300, "to": -1e-9, "result": {"text": "", "index": 1}}}],
+LAG_AGE_CHART = {"mappings": [{"type": "range", "options": {
+                     "from": -1e300, "to": -1e-9, "result": {"text": "", "index": 0}}}],
                  "thresholds": HEALTHY_ZONE, "min": 0,
                  "custom": {"scaleDistribution": {"type": "symlog", "log": 10, "linearThreshold": 1},
                             "thresholdsStyle": {"mode": "area"}}}
@@ -143,6 +162,17 @@ COMMIT_NOTE = (" Consumers report (commit) their position only every few seconds
 
 def selected(metric: str) -> str:
     return f"{metric}{{{SEL}}}"
+
+
+def marked(series: str, capped: str, by: str) -> str:
+    """`series` with a `bound` label of " (at least)" on the values `capped` flags as lower bounds."""
+    lower = f"{capped}{{{SEL}}} == 1"
+    flagged = f'label_replace(({series}) and on({by}) ({lower}), "bound", " (at least)", "", "")'
+    return f"({flagged} or on({by}) ({series}))"
+
+
+AT_LEAST_DASHED = {"matcher": {"id": "byRegexp", "options": r".*\(at least\)$"}, "properties": [
+    {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]}
 
 
 def worst(metric: str) -> str:
@@ -174,15 +204,17 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 # 1. Lag age: the answer -----------------------------------------------------------------------
 row("Lag age", 0)
 p = panel("bargauge", f"Current lag age (worst {TOP})",
-          [{"expr": f"sort_desc(topk({TOP}, {selected('kafka_backlog_drain_topic_lag_age_seconds')}))",
-            "legendFormat": PAIR_LEGEND, "instant": True}],
+          [{"expr": "sort_desc({})".format(marked(
+              f"topk({TOP}, {selected('kafka_backlog_drain_topic_lag_age_seconds')})",
+              "kafka_backlog_drain_topic_lag_age_capped", PAIR_KEY)),
+            "legendFormat": PAIR_LEGEND + "{{bound}}", "instant": True}],
           (0, 1, 8, 10), unit="s",
           description="How long each group/topic's worst partition has been behind its topic's "
                       "end, right now." + VALUE_NOTE + GAP_NOTE + TOP_NOTE)
-p["fieldConfig"]["defaults"].update({"mappings": LAG_AGE_MAPPINGS, "thresholds": LAG_AGE_THRESHOLDS,
+p["fieldConfig"]["defaults"].update({"thresholds": LAG_AGE_THRESHOLDS,
                                      "color": {"mode": "thresholds"}, "min": 0, "max": HOUR})
 # Bars top out at 1 h (the red threshold) so one hours-old row cannot shrink every other bar to
-# nothing; the value text shows the real number, or "≥ 12 h".
+# nothing; the value text shows the real number.
 # One fixed row height for any number of rows: Grafana otherwise scales rows and text to fill the
 # panel, so a few rows (one shard, one group) turn into oversized text. A 40 px row holds the name
 # above a bar tall enough for its 14 px value; a full top-N scrolls instead of shrinking.
@@ -193,16 +225,19 @@ p["options"] = {"orientation": "horizontal", "displayMode": "basic", "showUnfill
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}}
 
 
-def lag_age_trend(title: str, metric: str, by: str, pos: Pos, description: str, legend: str,
-                  into: list[Json] | None = None) -> Json:
-    drawn = top_over_range(selected(metric), worst(metric), by)
-    return trend(title, drawn, pos, "s",
-                 description + " A line climbing out of the grey zone has been behind for a while."
-                 + VALUE_NOTE + GAP_NOTE + PEAK_NOTE, legend, into, **LAG_AGE_CHART)
+def lag_age_trend(title: str, metric: str, capped: str, by: str, pos: Pos, description: str,
+                  legend: str, into: list[Json] | None = None) -> Json:
+    drawn = marked(top_over_range(selected(metric), worst(metric), by), capped, by)
+    p = trend(title, drawn, pos, "s",
+              description + " A line climbing out of the grey zone has been behind for a while."
+              + VALUE_NOTE + GAP_NOTE + PEAK_NOTE, legend + "{{bound}}", into, **LAG_AGE_CHART)
+    p["fieldConfig"]["overrides"] = [AT_LEAST_DASHED]
+    return p
 
 
 lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
-              "kafka_backlog_drain_topic_lag_age_seconds", PAIR_KEY, (8, 1, 16, 10),
+              "kafka_backlog_drain_topic_lag_age_seconds",
+              "kafka_backlog_drain_topic_lag_age_capped", PAIR_KEY, (8, 1, 16, 10),
               "Lag age per group/topic.", PAIR_LEGEND)
 TOPIC_LAG = "kafka_backlog_drain_topic_offset_lag"
 trend(f"Offset lag per group/topic (worst {TOP})",
@@ -216,7 +251,8 @@ trend(f"Offset lag per group/topic (worst {TOP})",
 # 2. Per partition (collapsed) -----------------------------------------------------------------
 inner = row("Per partition (drill down)", 19, collapsed=True)
 lag_age_trend(f"Lag age per partition (worst {TOP}; grey zone = healthy)",
-              "kafka_backlog_drain_lag_age_seconds", KEY, (0, 20, 12, 9), "Per-partition lag age.",
+              "kafka_backlog_drain_lag_age_seconds", "kafka_backlog_drain_lag_age_capped", KEY,
+              (0, 20, 12, 9), "Per-partition lag age.",
               "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
 KEY_LAG = "kafka_backlog_drain_offset_lag"
 trend(f"Offset lag per partition (worst {TOP})",
@@ -234,11 +270,10 @@ p = panel("table", "Per-partition state, backlog and lag age (worst 100 by lag a
            {"expr": f"(kafka_backlog_drain_lag_age_capped{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
             "instant": True, "format": "table"}],
           (0, 29, 24, 10), into=inner,
-          description="Per-partition state, backlog and lag age." + VALUE_NOTE + GAP_NOTE
-                      + " 'at least': the history does not reach back far enough (after a "
-                      "restart) or the age is at the maximum, so the true age may be higher."
-                      " Partitions with no lag age are not listed here; see Untrusted partitions "
-                      "under Exporter internals.",
+          description="Per-partition state, backlog and lag age; the 'at least' column marks "
+                      "lower bounds." + VALUE_NOTE + GAP_NOTE
+                      + " Partitions with no lag age are not listed here; see Untrusted "
+                      "partitions under Exporter internals.",
           transformations=[
               {"id": "merge", "options": {}},
               {"id": "organize", "options": {
@@ -250,8 +285,7 @@ p = panel("table", "Per-partition state, backlog and lag age (worst 100 by lag a
               {"id": "sortBy", "options": {"sort": [{"field": "lag age", "desc": True}]}}])
 p["fieldConfig"]["overrides"] = [
     {"matcher": {"id": "byName", "options": "lag age"}, "properties": [
-        {"id": "unit", "value": "s"}, {"id": "mappings", "value": LAG_AGE_MAPPINGS},
-        {"id": "thresholds", "value": LAG_AGE_THRESHOLDS},
+        {"id": "unit", "value": "s"}, {"id": "thresholds", "value": LAG_AGE_THRESHOLDS},
         {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
     {"matcher": {"id": "byName", "options": "at least"}, "properties": [
         {"id": "mappings", "value": [{"type": "value", "options": {
@@ -405,5 +439,8 @@ def render() -> str:
 
 
 if __name__ == "__main__":
-    OUT.write_text(render())
-    print(f"wrote {OUT} ({len(panels)} top-level panels)")
+    if INTERVAL_ARGUMENT is None:
+        OUT.write_text(render())
+        print(f"wrote {OUT} ({len(panels)} top-level panels)")
+    else:  # a tuned copy for one deployment; the committed file keeps the defaults
+        print(render(), end="")

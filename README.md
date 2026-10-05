@@ -242,7 +242,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
 | `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
 | `PROBE_HOST` / `PROBE_PORT` | required / `8080` | |
-| `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below) |
+| `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below). Changed: tune the dashboard ([deploy/grafana](deploy/grafana/README.md)) |
 | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` | `3` | 1 – interval / 3 |
 | `WATERMARK_COLLECTION_DEADLINE_SECONDS` | interval / 2 | catch-up + deadline + request timeout < interval |
 | `WATERMARK_REQUEST_TIMEOUT_MS` | `3000` | Below the deadline |
@@ -370,7 +370,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
 | Small "at least" lag ages after a restart | Expected: the history restarted; they grow until it reaches back to when the group fell behind |
-| Lag age "≥ 12 h" (`lag_age_capped 1`) | Behind for at least `LAG_AGE_MAX_HISTORY_SECONDS`; the exact age is unknown beyond it |
+| Lag age marked "(at least)", dashed (`lag_age_capped 1`) | History does not reach back (after a restart, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
 | Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
 | High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |

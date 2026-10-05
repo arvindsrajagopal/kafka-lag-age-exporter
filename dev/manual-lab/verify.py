@@ -130,8 +130,10 @@ def panels(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def check_stable_top(title: str, expr: str) -> None:
-    """Drawn as Grafana does (a 1 m step over the range), a top-N panel must show the same N series
-    throughout: a top-N re-picked at every step shows more, each with a broken line."""
+    """Drawn as Grafana does (a 1 m step over the range), a top-N panel must show the same N keys
+    throughout: a top-N re-picked at every step shows more, each with a broken line. A key whose
+    lag age turns "at least" continues as a second, dashed series, so keys are counted without
+    the `bound` label."""
     end = time.time()
     try:
         result = query(expr, "query_range", start=end - RANGE_SECONDS, end=end, step=60)
@@ -139,7 +141,8 @@ def check_stable_top(title: str, expr: str) -> None:
         check(False, f"{title}: range query runs ({error})")
         return
     window = f"{RANGE_SECONDS // 60} min"
-    check(len(result) <= TOP, f"{title}: the same top {TOP} over {window} ({len(result)} series)")
+    keys = {tuple(sorted((k, v) for k, v in r["metric"].items() if k != "bound")) for r in result}
+    check(len(keys) <= TOP, f"{title}: the same top {TOP} over {window} ({len(keys)} keys)")
 
 
 def check_dashboard(down: str | None) -> None:

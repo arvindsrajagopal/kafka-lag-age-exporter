@@ -99,7 +99,7 @@ Producer (per topic)
   producer burst <topic> <n>        one-off n records at full speed (CP perf tool)  [lag spike, then drains]
 
 Consumer (per group)
-  consumer rate <group|all> <n|max> processing records/s       [slow: lag age climbs; 12 h or more shows as "≥ 12 h"]
+  consumer rate <group|all> <n|max> processing records/s       [slow: lag age climbs; past 12 h marked "(at least)"]
   consumer pause|resume <group|all> stop / restart processing  [pause: lag age grows every cycle, state ok]
   consumer commits on|off <group|all> keep consuming, stop committing  [lag age grows, same as stopped]
   consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: lag jumps, offset_reset_total +1 per partition]

@@ -75,7 +75,7 @@ Principals come from the certificate CN: `exporter` (only the ACLs in the README
 | `./lab perf producer orders 100000 5000` | CP `kafka-producer-perf-test` load |
 | `./lab broker stop 2` / `start 2` | partitions move leaders; possible brief stale keys |
 | `./lab acl revoke exporter-offsets` / `restore` | authorization errors, exporter not ready; recovers after restore |
-| `./lab exporter restart` | bootstrap replay; lagging groups then read growing "at least" lag ages (marked in the per-partition table) |
+| `./lab exporter restart` | bootstrap replay; lagging groups then read growing lag ages marked "(at least)" (dashed on charts) |
 | `./lab exporter stop b` / `start b` | Exporter panel reads Not ready (worst instance); shard a's groups keep reporting |
 | `./lab scrape good` / `nocert` / `untrusted` | shard a's `/metrics`: 200 / handshake rejected / handshake rejected |
 | `./lab certs rotate` | `/metrics` server certificate replaced; picked up within ~15 s |
