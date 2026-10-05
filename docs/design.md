@@ -120,7 +120,8 @@ wins:
   `LAG_AGE_COARSE_STEP_SECONDS` (900), reading up to one step high; nothing older than
   `LAG_AGE_MAX_HISTORY_SECONDS` (43200) is needed, and older ages read "at least" that.
 - Only a valid high watermark adds to the history; a failed one, or a key whose barrier failed
-  (never queried), adds nothing. A lower high watermark (topic recreated) restarts it.
+  (never queried), adds nothing, and an unknown-topic answer drops it. A lower high watermark
+  (topic recreated) restarts it.
 - Each time a key enters `reset` (committed offset ahead of the high watermark) is counted once
   in `offset_reset_total`.
 - A group's topic lag age is its worst partition, "at least" if any partition is, and missing if

@@ -296,6 +296,12 @@ class StreamState:
         )
         return history
 
+    def forget_watermark_history(self, topic: str, partition: int) -> None:
+        """Drop a topic-partition's history, e.g. on an unknown-topic answer. Hold `condition`."""
+        history = self._histories.pop((topic, partition), None)
+        if history is not None:
+            self.watermark_history_entries -= len(history)
+
     def watermark_history(self, topic: str, partition: int) -> WatermarkHistory | None:
         """A topic-partition's history, if it has one. Call under `condition`."""
         return self._histories.get((topic, partition))

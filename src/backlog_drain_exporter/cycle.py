@@ -330,6 +330,11 @@ def _record_watermarks(
     observed: Observed = {}
     with state.condition:
         for (topic, partition), result in watermarks.items():
+            if isinstance(result, WatermarkFailure) and result.reason == "unknown_topic":
+                # A recreated topic may already be past the old high watermark, so no decrease
+                # would ever reveal it: a topic that does not exist keeps no history.
+                state.forget_watermark_history(topic, partition)
+                continue
             # A negative offset is a failure, never a watermark; it would restart the history.
             if not isinstance(result, WatermarkSuccess) or result.offset < 0:
                 continue

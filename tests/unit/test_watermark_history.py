@@ -189,6 +189,23 @@ def test_commits_replayed_at_startup_never_add_history_entries() -> None:
     assert state.watermark_history_entries == 1
 
 
+def test_forgetting_a_history_starts_a_new_one_at_the_next_observation() -> None:
+    state = StreamState()
+    state.apply_commit("g", "orders", 0, 5, coordinator_partition=4)
+    state.observe_watermark("orders", 0, 1000, 1.0)
+    state.observe_watermark("orders", 0, 1100, 16.0)
+
+    state.forget_watermark_history("orders", 0)  # e.g. the topic was deleted
+    assert state.watermark_history("orders", 0) is None
+    assert state.watermark_history_entries == 0
+
+    history = state.observe_watermark("orders", 0, 1500, 61.0)  # recreated, already past 1100
+    assert history is not None
+    assert (list(history.watermarks), history.started_at) == ([1500], 61.0)
+    assert state.watermark_history_entries == 1
+    state.forget_watermark_history("orders", 7)  # nothing to forget: no error
+
+
 def test_history_is_deleted_with_the_last_key_on_its_topic_partition() -> None:
     state = StreamState()
     state.apply_commit("g1", "orders", 0, 50, coordinator_partition=3)

@@ -74,6 +74,26 @@ def test_a_failed_or_negative_watermark_leaves_the_history_intact() -> None:
         assert (list(after.watermarks), list(after.seen), after.started_at) == before
 
 
+def test_an_unknown_topic_answer_drops_the_history_so_a_recreated_topic_starts_anew() -> None:
+    """The recreated topic may already be past the old high watermark, which no decrease reveals."""
+    state = _state()
+    state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
+    consumer = FakeBarrierConsumer({0: (0, 10)})
+    ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 10})
+    _answer(ctx, consumer, {("t", 0): ok_future(1000)})
+    cycle.run_cycle(ctx)
+    unknown = err_future(KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART)))
+
+    _answer(ctx, consumer, {("t", 0): unknown})
+    cycle.run_cycle(ctx)
+    assert state.watermark_history("t", 0) is None
+
+    _answer(ctx, consumer, {("t", 0): ok_future(1500)})
+    cycle.run_cycle(ctx)
+    history = state.watermark_history("t", 0)
+    assert history is not None and list(history.watermarks) == [1500]
+
+
 def test_key_created_after_its_cut_is_stale_and_not_queried() -> None:
     """A key with no fresh cut is `stale`, so its topic's aggregate lag is omitted."""
     state = _state()
