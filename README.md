@@ -334,8 +334,8 @@ untested, not forbidden.
 | Unique topic-partitions those groups read | 12,500 | 0 of 16 cycles `partial` |
 | (for comparison) unique topic-partitions | 50,000 | 18 of 76 cycles `partial`, fail-closed |
 
-Plan about 512 MiB per instance at these limits; the watermark history adds about 6 KB per busy
-unique topic-partition at the default 12 h (about 75 MB at 12,500; the exporter's
+Plan about 512 MiB per instance at these limits; the watermark history adds about 5 KB per busy
+unique topic-partition at the default 12 h (about 60 MB at 12,500; the exporter's
 `watermark_history_entries` counts them), one entry for an idle one. The unique topic-partition count usually
 binds first (ten groups reading one 100-partition topic count 100). Past a limit, shard:
 split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
