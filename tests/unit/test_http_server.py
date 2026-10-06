@@ -15,7 +15,7 @@ import pytest
 from conftest import Tls, client_context, scrape, touch_forward
 from prometheus_client import CollectorRegistry, Counter
 
-from backlog_drain_exporter.http_server import (
+from kafka_lag_age_exporter.http_server import (
     MetricsServer,
     MetricsServerHooks,
     ServerLimits,

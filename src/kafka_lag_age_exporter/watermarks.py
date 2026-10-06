@@ -12,9 +12,9 @@ from typing import Any
 from confluent_kafka import IsolationLevel, KafkaError, KafkaException, TopicPartition
 from confluent_kafka.admin import AdminClient, OffsetSpec  # type: ignore[attr-defined]
 
-from backlog_drain_exporter.clock import ClockReading, DurationHistogram
-from backlog_drain_exporter.clock import now as clock_now
-from backlog_drain_exporter.config import Settings
+from kafka_lag_age_exporter.clock import ClockReading, DurationHistogram
+from kafka_lag_age_exporter.clock import now as clock_now
+from kafka_lag_age_exporter.config import Settings
 
 TopicPartitionKey = tuple[str, int]
 

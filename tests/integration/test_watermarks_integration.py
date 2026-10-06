@@ -10,7 +10,7 @@ import pytest
 from confluent_kafka.admin import AdminClient
 from conftest import bootstrap, produce_records, produce_transactional_open, unique
 
-from backlog_drain_exporter import watermarks
+from kafka_lag_age_exporter import watermarks
 
 pytestmark = pytest.mark.integration
 

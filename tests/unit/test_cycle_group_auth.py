@@ -12,12 +12,12 @@ from conftest import BarrierAdmin
 from cycle_fakes import FakeAdminClient, FakeBarrierConsumer, bootstrapped_ctx, ok_future
 from prometheus_client import CollectorRegistry, generate_latest
 
-from backlog_drain_exporter import cycle, metrics
-from backlog_drain_exporter.barrier import BarrierState
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.engine import KeyState, LagAgeResult, TopicLagAge
-from backlog_drain_exporter.state import StreamState
-from backlog_drain_exporter.watermarks import WatermarkCollectorState
+from kafka_lag_age_exporter import cycle, metrics
+from kafka_lag_age_exporter.barrier import BarrierState
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.engine import KeyState, LagAgeResult, TopicLagAge
+from kafka_lag_age_exporter.state import StreamState
+from kafka_lag_age_exporter.watermarks import WatermarkCollectorState
 
 
 class _FakeConsumer:

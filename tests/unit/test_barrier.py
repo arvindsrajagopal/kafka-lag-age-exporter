@@ -12,8 +12,8 @@ from confluent_kafka import IsolationLevel, KafkaException, TopicPartition
 from confluent_kafka.admin import OffsetSpec
 from conftest import BarrierAdmin
 
-from backlog_drain_exporter import barrier
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter import barrier
+from kafka_lag_age_exporter.state import StreamState
 
 
 class _FakeConsumer:

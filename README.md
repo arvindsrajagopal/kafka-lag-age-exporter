@@ -203,14 +203,14 @@ clone of this repository (commands run from its root).
 ```bash
 python3.14 -m venv .venv && .venv/bin/pip install .
 set -a && source ~/backlog-drain-certs/exporter.env && set +a
-.venv/bin/backlog-drain-exporter
+.venv/bin/kafka-lag-age-exporter
 ```
 
 Use the `exporter.env` from [Docker](#2-docker-against-your-cluster) step 2 with
 `METRICS_HOST=127.0.0.1`, `PROBE_HOST=127.0.0.1`, and the certificate paths pointing at
 `~/backlog-drain-certs`. `source` runs the file through the shell: single-quote values that
 contain `$` or spaces. Confirm with the two `curl` commands from Docker step 5. Stop it with
-`pkill -TERM -f bin/backlog-drain-exporter`: SIGTERM shuts down cleanly with exit code 0.
+`pkill -TERM -f bin/kafka-lag-age-exporter`: SIGTERM shuts down cleanly with exit code 0.
 
 ## 6. Development
 Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make help` lists

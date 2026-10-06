@@ -9,8 +9,8 @@ from pathlib import Path
 import confluent_kafka
 import pytest
 
-from backlog_drain_exporter import log
-from backlog_drain_exporter.__main__ import log_startup_config
+from kafka_lag_age_exporter import log
+from kafka_lag_age_exporter.__main__ import log_startup_config
 
 
 @pytest.fixture

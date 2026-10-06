@@ -1,1 +1,0 @@
-"""Backlog Drain Exporter package."""

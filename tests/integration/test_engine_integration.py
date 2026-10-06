@@ -20,10 +20,10 @@ from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
 from conftest import bootstrap, unique
 
-from backlog_drain_exporter import __main__ as main_module
-from backlog_drain_exporter import cycle, offsets_stream
-from backlog_drain_exporter.config import Settings, build_kafka_client_properties
-from backlog_drain_exporter.engine import KeyState
+from kafka_lag_age_exporter import __main__ as main_module
+from kafka_lag_age_exporter import cycle, offsets_stream
+from kafka_lag_age_exporter.config import Settings, build_kafka_client_properties
+from kafka_lag_age_exporter.engine import KeyState
 
 pytestmark = pytest.mark.integration
 

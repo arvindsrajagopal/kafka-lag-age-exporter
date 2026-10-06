@@ -14,13 +14,13 @@ import pytest
 from confluent_kafka import KafkaError, KafkaException, TopicPartition
 from conftest import BarrierAdmin, Tls, client_context, scrape, wait_for_port
 
-from backlog_drain_exporter import __main__ as main_module
-from backlog_drain_exporter.barrier import BarrierState
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.cycle import CycleContext, CycleState
-from backlog_drain_exporter.probes import Heartbeat, MonitoredThread
-from backlog_drain_exporter.state import StreamState
-from backlog_drain_exporter.watermarks import WatermarkCollectorState
+from kafka_lag_age_exporter import __main__ as main_module
+from kafka_lag_age_exporter.barrier import BarrierState
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.cycle import CycleContext, CycleState
+from kafka_lag_age_exporter.probes import Heartbeat, MonitoredThread
+from kafka_lag_age_exporter.state import StreamState
+from kafka_lag_age_exporter.watermarks import WatermarkCollectorState
 
 
 def _settings(**overrides: Any) -> Settings:

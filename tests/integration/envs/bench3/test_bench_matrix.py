@@ -21,8 +21,8 @@ import scale_harness as harness
 from confluent_kafka import Consumer, KafkaError, TopicPartition
 from confluent_kafka.admin import AdminClient
 
-from backlog_drain_exporter import __main__ as main_module
-from backlog_drain_exporter import cycle
+from kafka_lag_age_exporter import __main__ as main_module
+from kafka_lag_age_exporter import cycle
 
 pytestmark = pytest.mark.integration
 

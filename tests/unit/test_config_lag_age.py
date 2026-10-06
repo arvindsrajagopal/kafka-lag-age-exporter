@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from backlog_drain_exporter.config import ConfigError, lag_age_history_entry_bound, load_settings
+from kafka_lag_age_exporter.config import ConfigError, lag_age_history_entry_bound, load_settings
 
 
 @pytest.fixture

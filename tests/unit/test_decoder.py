@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from backlog_drain_exporter.decoder import (
+from kafka_lag_age_exporter.decoder import (
     KeyDecodeError,
     OffsetCommitKey,
     OffsetCommitValue,

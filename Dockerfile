@@ -47,4 +47,4 @@ USER exporter
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
     CMD ["python3", "-c", "import os, sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://' + os.environ['PROBE_HOST'] + ':' + os.environ.get('PROBE_PORT', '8080') + '/healthz', timeout=2).status == 200 else 1)"]
 
-ENTRYPOINT ["backlog-drain-exporter"]
+ENTRYPOINT ["kafka-lag-age-exporter"]

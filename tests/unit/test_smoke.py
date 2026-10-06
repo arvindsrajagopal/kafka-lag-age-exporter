@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backlog_drain_exporter import __main__ as main_module
+from kafka_lag_age_exporter import __main__ as main_module
 
 
 def test_entry_point_module_imports() -> None:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from prometheus_client import CollectorRegistry, generate_latest
 
-from backlog_drain_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, Publisher
-from backlog_drain_exporter.engine import KeyDiagnostics, KeyState, LagAgeResult, TopicLagAge
-from backlog_drain_exporter.metrics import BusinessCollector
+from kafka_lag_age_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, Publisher
+from kafka_lag_age_exporter.engine import KeyDiagnostics, KeyState, LagAgeResult, TopicLagAge
+from kafka_lag_age_exporter.metrics import BusinessCollector
 
 
 def _publisher(business: BusinessSnapshot, *, bootstrap_complete: bool = True) -> Publisher:

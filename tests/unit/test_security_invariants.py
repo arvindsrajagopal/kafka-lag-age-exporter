@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
-_SRC = _ROOT / "src" / "backlog_drain_exporter"
+_SRC = _ROOT / "src" / "kafka_lag_age_exporter"
 
 _FORBIDDEN_ADMIN_METHODS = (
     "list_consumer_groups", "describe_consumer_groups", "list_consumer_group_offsets",

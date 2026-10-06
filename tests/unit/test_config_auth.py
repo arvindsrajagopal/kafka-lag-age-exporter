@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from backlog_drain_exporter.config import ConfigError, build_kafka_client_properties
+from kafka_lag_age_exporter.config import ConfigError, build_kafka_client_properties
 
 
 def test_gssapi_set_in_the_properties_file_is_rejected(tmp_path: Path) -> None:

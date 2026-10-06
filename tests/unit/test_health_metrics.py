@@ -8,12 +8,12 @@ import confluent_kafka
 import pytest
 from prometheus_client import CollectorRegistry, generate_latest
 
-from backlog_drain_exporter import metrics as metrics_module
-from backlog_drain_exporter.__main__ import ExporterHealth
-from backlog_drain_exporter.barrier import BarrierState, bootstrap_progress_ratio
-from backlog_drain_exporter.clock import ClockReading
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.cycle import (
+from kafka_lag_age_exporter import metrics as metrics_module
+from kafka_lag_age_exporter.__main__ import ExporterHealth
+from kafka_lag_age_exporter.barrier import BarrierState, bootstrap_progress_ratio
+from kafka_lag_age_exporter.clock import ClockReading
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.cycle import (
     BusinessSnapshot,
     CycleContext,
     CycleOutcome,
@@ -21,9 +21,9 @@ from backlog_drain_exporter.cycle import (
     CycleState,
     Publisher,
 )
-from backlog_drain_exporter.metrics import HealthCollector
-from backlog_drain_exporter.state import StreamState
-from backlog_drain_exporter.watermarks import WatermarkCollectorState
+from kafka_lag_age_exporter.metrics import HealthCollector
+from kafka_lag_age_exporter.state import StreamState
+from kafka_lag_age_exporter.watermarks import WatermarkCollectorState
 
 
 def _settings(**overrides: Any) -> Settings:

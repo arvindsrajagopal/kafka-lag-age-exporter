@@ -12,7 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from backlog_drain_exporter import metrics
+from kafka_lag_age_exporter import metrics
 
 _ROOT = Path(__file__).resolve().parents[2]
 _GRAFANA = _ROOT / "deploy" / "grafana"

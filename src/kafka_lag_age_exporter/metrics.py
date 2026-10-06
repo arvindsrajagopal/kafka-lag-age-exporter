@@ -17,9 +17,9 @@ from prometheus_client.core import (
 )
 from prometheus_client.registry import Collector
 
-from backlog_drain_exporter.clock import ClockReading, DurationHistogram
-from backlog_drain_exporter.clock import now as clock_now
-from backlog_drain_exporter.cycle import (
+from kafka_lag_age_exporter.clock import ClockReading, DurationHistogram
+from kafka_lag_age_exporter.clock import now as clock_now
+from kafka_lag_age_exporter.cycle import (
     BusinessSnapshot,
     CycleContext,
     GroupTopic,
@@ -360,7 +360,7 @@ class HealthCollector(Collector):
         # a direct install without the variable emits it empty rather than invented.
         build_info.add_metric(
             [
-                _package_version("backlog-drain-exporter"),
+                _package_version("kafka-lag-age-exporter"),
                 _image_revision(),
                 confluent_kafka.version()[0],
                 confluent_kafka.libversion()[0],

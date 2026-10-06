@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]  # SPDX `license` string and `license-files` (PEP 
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "backlog-drain-exporter"
-version = "1.0.0"
+name = "kafka-lag-age-exporter"
+version = "2.0.0"
 description = "Prometheus exporter for Kafka consumer-group backlog and lag age (Confluent Platform 7.9+)"
 readme = "README.md"
 license = "Apache-2.0"
@@ -25,7 +25,7 @@ dev = [
 ]
 
 [project.scripts]
-backlog-drain-exporter = "backlog_drain_exporter.__main__:main"
+kafka-lag-age-exporter = "kafka_lag_age_exporter.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

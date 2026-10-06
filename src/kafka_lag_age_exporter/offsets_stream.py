@@ -16,9 +16,9 @@ from confluent_kafka import (
     TopicPartition,
 )
 
-from backlog_drain_exporter import decoder
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter import decoder
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.state import StreamState
 
 OFFSETS_TOPIC = "__consumer_offsets"
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from confluent_kafka.admin import AdminClient
 
-from backlog_drain_exporter import config
-from backlog_drain_exporter.config import ConfigError, build_kafka_client_properties, load_settings
+from kafka_lag_age_exporter import config
+from kafka_lag_age_exporter.config import ConfigError, build_kafka_client_properties, load_settings
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@ TRIVY_IMAGE       ?= aquasec/trivy:0.74.0
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-PKG_INIT := src/backlog_drain_exporter/__init__.py
+PKG_INIT := src/kafka_lag_age_exporter/__init__.py
 
 setup: $(VENV)/.deps $(if $(wildcard $(PKG_INIT)),$(VENV)/.pkg) ## Create .venv, install pinned deps (and the package once it exists)
 

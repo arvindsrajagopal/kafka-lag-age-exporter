@@ -18,7 +18,7 @@ import pytest
 from confluent_kafka import OFFSET_BEGINNING, Consumer, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic
 
-from backlog_drain_exporter.decoder import (
+from kafka_lag_age_exporter.decoder import (
     OffsetCommitKey,
     OffsetCommitValue,
     Tombstone,
