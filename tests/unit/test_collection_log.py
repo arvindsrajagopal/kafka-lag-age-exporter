@@ -11,7 +11,7 @@ import pytest
 from backlog_drain_exporter import __main__ as main_module
 from backlog_drain_exporter.barrier import BarrierState
 from backlog_drain_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, CycleState
-from backlog_drain_exporter.engine import DrainResult, KeyState
+from backlog_drain_exporter.engine import KeyState, LagAgeResult
 from backlog_drain_exporter.log import JsonFormatter
 
 _EXPECTED_FIELDS = {
@@ -38,7 +38,7 @@ def _ctx(fresh: int = 50, total: int = 50) -> SimpleNamespace:
 def _result(
     outcome: CycleOutcome, states: list[KeyState] | None = None, bootstrap_complete: bool = True
 ) -> CycleResult:
-    keys = {("g", "t", i): DrainResult(s, None, None, False) for i, s in enumerate(states or [])}
+    keys = {("g", "t", i): LagAgeResult(s, None, None, False) for i, s in enumerate(states or [])}
     return CycleResult(
         outcome=outcome,
         business=BusinessSnapshot(keys=keys, topics={}),

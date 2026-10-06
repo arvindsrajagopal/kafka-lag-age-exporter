@@ -97,8 +97,7 @@ def spread(samples: list[dict[str, Any]], field: str) -> dict[str, float]:
 def interval_cycles(
     ctx: cycle.CycleContext, count: int, on_cycle: Callable[[], None] | None = None
 ) -> list[dict[str, Any]]:
-    """`count` cycles at the configured interval (the per-key sample ring is sized for it, so
-    only this spacing forms the 60 s rate baseline)."""
+    """`count` cycles at the configured interval, the spacing a real deployment's histories see."""
     samples = []
     for _ in range(count):
         sample = one_cycle(ctx)[1]

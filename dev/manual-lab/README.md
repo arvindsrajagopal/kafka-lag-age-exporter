@@ -38,7 +38,7 @@ dev/manual-lab/lab down    # or: make lab-down (deletes cluster data; keeps cert
 
 ## Dashboards
 
-- **Home: "Kafka consumer backlog drain time"** is `deploy/grafana/backlog-drain.json`, the
+- **Home: "Kafka consumer backlog and lag age"** is `deploy/grafana/backlog-drain.json`, the
   dashboard users import, mounted read-only (layout: `deploy/grafana/README.md`). Leave
   Exporter on "All" to see both shards; values are raw and closely match `./lab describe <group>`.
   Change it in `deploy/grafana/gen_dashboard.py`, never in the lab.
@@ -66,16 +66,16 @@ Principals come from the certificate CN: `exporter` (only the ACLs in the README
 | Command | Expect on the dashboard |
 |---|---|
 | `./lab producer rate orders 1000` | lag rises on `orders` for groups slower than 1000/s |
-| `./lab producer stop all` | lag stops growing; drain times fall towards 0 |
-| `./lab consumer rate payments-service 50` | drain time rises to backlog / 50 s |
-| `./lab consumer pause orders-processor` | drain time +Inf within ~60 s, shown as "∞ stopped" (red) at the top of the charts; state stays `ok` |
-| `./lab consumer commits off inventory-sync` | same as paused: no committed progress means +Inf |
-| `./lab consumer reset clickstream earliest` | lag jumps to the full topic size |
+| `./lab producer stop all` | lag stops growing; lag ages fall to 0 as groups catch up |
+| `./lab consumer rate payments-service 50` | backlog builds and lag age climbs while the group falls further behind |
+| `./lab consumer pause orders-processor` | lag age grows by about 5 s every cycle (the lab collects every 5 s): yellow after a minute, red after an hour; state stays `ok` |
+| `./lab consumer commits off inventory-sync` | same as paused: the committed offset stops moving, so lag age grows |
+| `./lab consumer reset clickstream earliest` | lag jumps to the full topic size, lag age reads "at least" the exporter's history age, `offset_reset_total` +1 per rewound partition |
 | `./lab producer burst clicks 200000` | lag spike, then drains |
 | `./lab perf producer orders 100000 5000` | CP `kafka-producer-perf-test` load |
 | `./lab broker stop 2` / `start 2` | partitions move leaders; possible brief stale keys |
 | `./lab acl revoke exporter-offsets` / `restore` | authorization errors, exporter not ready; recovers after restore |
-| `./lab exporter restart` | bootstrap replay, then ~60 s warmup before drain times reappear |
+| `./lab exporter restart` | bootstrap replay; lagging groups then read growing lag ages marked "(at least)" (dashed on charts) |
 | `./lab exporter stop b` / `start b` | Exporter panel reads Not ready (worst instance); shard a's groups keep reporting |
 | `./lab scrape good` / `nocert` / `untrusted` | shard a's `/metrics`: 200 / handshake rejected / handshake rejected |
 | `./lab certs rotate` | `/metrics` server certificate replaced; picked up within ~15 s |

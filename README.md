@@ -1,15 +1,17 @@
 # Backlog Drain Exporter
 
-A Prometheus exporter that reports, for every Kafka consumer group, how far behind it is and
-how long it will take to catch up, per `(consumer_group, topic, partition)`:
+A Prometheus exporter that reports, for every Kafka consumer group, how far behind it is in
+records and for how long, per `(consumer_group, topic, partition)`:
 
 ```
 kafka_backlog_drain_offset_lag{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 1200.0
-kafka_backlog_drain_time_seconds{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 30.0
+kafka_backlog_drain_lag_age_seconds{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 45.0
 ```
 
-Drain time is the backlog divided by the rate at which the group has committed progress over
-the last 60 s. The exporter is read-only: it learns committed offsets by replaying Kafka's
+Lag age is how long the topic's end has been ahead of the group: about how long ago the producer
+wrote the next record the group still has to process. It is measured from the exporter's own
+high-watermark observations, errs high rather than low, and does not predict catch-up time. The
+exporter is read-only: it learns committed offsets by replaying Kafka's
 internal `__consumer_offsets` topic, asks brokers only for high watermarks, never joins a
 group, never commits, and never reads application records. How it works, with diagrams and
 every timeout: [`docs/design.md`](docs/design.md).
@@ -93,7 +95,7 @@ shards, Prometheus and Grafana with the shipped dashboard. Needs Docker, `make`,
 git clone https://github.com/arvindsrajagopal/backlog-drain-exporter.git && cd backlog-drain-exporter
 make setup                       # Python environment for the lab's helper scripts
 make lab-up                      # builds the image, waits until both exporters are ready
-open http://127.0.0.1:13000      # Grafana (Linux: xdg-open); dashboard "Kafka consumer backlog drain time"
+open http://127.0.0.1:13000      # Grafana (Linux: xdg-open); dashboard "Kafka consumer backlog and lag age"
 dev/manual-lab/lab help          # change the load and watch the dashboard react
 make lab-down                    # stop and delete the lab
 ```
@@ -148,18 +150,16 @@ clone of this repository (commands run from its root).
      -p 127.0.0.1:9443:9443 -p 127.0.0.1:8080:8080 backlog-drain-exporter:dev
    ```
 5. Confirm (from the host; the first `ok` may take seconds while it replays). If you changed
-   `127.0.0.1` in `-p`, use that address here; it must be in the server certificate's
-   `subjectAltName`:
+   `127.0.0.1` in `-p`, use that address here:
    ```bash
    curl -s http://127.0.0.1:8080/readyz        # ok
    curl -s --cacert ~/backlog-drain-certs/ca.crt --cert ~/backlog-drain-certs/client.crt \
      --key ~/backlog-drain-certs/client.key https://localhost:9443/metrics | grep offset_lag
    ```
 
-Common problems: `docker logs backlog-drain-exporter` shows JSON log lines. Exit
-code 2 means invalid configuration and names the setting; `/readyz` staying `not ready` with
-`error_class` `auth` means a missing ACL; `connectivity` means brokers unreachable (check
-advertised listeners resolve from inside the container).
+Common problems: `docker logs backlog-drain-exporter` (JSON lines) and
+[Troubleshooting](#troubleshooting); for `connectivity`, check advertised listeners resolve
+inside the container.
 
 ## 3. Kubernetes
 Step-by-step guide: [`deploy/k8s/README.md`](deploy/k8s/README.md): build and push the image,
@@ -193,7 +193,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backlog-drain-export
 `exporter.env` is the file from [Docker](#2-docker-against-your-cluster) step 2, with
 `METRICS_HOST`/`PROBE_HOST` set to the host's private address. Confirm with
 `systemctl status backlog-drain-exporter` and the two `curl` commands from Docker step 5, using
-that address (it must be in the server certificate's `subjectAltName`). Logs: `journalctl -u backlog-drain-exporter`. The unit's hardening and the file
+that address. Logs: `journalctl -u backlog-drain-exporter`. The unit's hardening and the file
 layout: [`deploy/systemd/README.md`](deploy/systemd/README.md).
 
 ## 5. macOS direct install
@@ -242,7 +242,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
 | `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
 | `PROBE_HOST` / `PROBE_PORT` | required / `8080` | |
-| `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below) |
+| `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below). Changed: tune the dashboard ([deploy/grafana](deploy/grafana/README.md)) |
 | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` | `3` | 1 – interval / 3 |
 | `WATERMARK_COLLECTION_DEADLINE_SECONDS` | interval / 2 | catch-up + deadline + request timeout < interval |
 | `WATERMARK_REQUEST_TIMEOUT_MS` | `3000` | Below the deadline |
@@ -250,21 +250,21 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `MAX_WATERMARK_BATCHES_IN_FLIGHT` | `8` | 1 – 32 |
 | `MAX_PAIR_SKEW_SECONDS` | max(30, 2 × interval) | ≥ 2 × interval unless `ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true` |
 | `FAIL_CLOSED` / `SNAPSHOT_GRACE_SECONDS` | `true` / `0` | `FAIL_CLOSED=false` requires a grace above 0 |
-| `MAX_DRAIN_TIME_SECONDS` | `2592000` (30 days) | Ceiling, flagged by `..._time_capped` |
+| `LAG_AGE_FINE_HISTORY_SECONDS` | `3600` | Watermark history kept at every cycle; ≥ 4 × interval and ≤ max history |
+| `LAG_AGE_COARSE_STEP_SECONDS` | `900` | Spacing of older history, interval – fine history; lag ages older than the fine history read up to one step high |
+| `LAG_AGE_MAX_HISTORY_SECONDS` | `43200` (12 h) | Fine history – 7 days; older lag ages read "at least" this. The three together may keep at most 2000 entries per topic-partition |
 | `MAX_GROUP_PARTITIONS` | `50000` | Keys per instance; new keys beyond it are rejected, never evicting |
 | `STATE_GC_CYCLES` | `20` | ≥ 2 |
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
-| `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, rate, ages) |
+| `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, ages) |
 | `LOG_LEVEL` | `INFO` | |
 
 **Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
 (`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name
 a `key=value` file (variables win). `client.id` defaults to `backlog-drain-exporter`, suffixed
-`-offsets`/`-watermarks`; give each shard its own. GSSAPI (Kerberos) is rejected; OAUTHBEARER
-passes through untested. Setting a property the exporter controls is a config error (exit 2): `group.id` (use
+`-offsets`/`-watermarks`; give each shard its own. GSSAPI (Kerberos) is rejected. Setting a property the exporter controls is a config error (exit 2): `group.id` (use
 `MONITORING_GROUP_ID`), `enable.auto.commit` / `auto.commit.enable`, `enable.auto.offset.store`,
-`isolation.level`, `auto.offset.reset`, `enable.partition.eof`. `KAFKA_METADATA_MAX_AGE_MS` defaults to 30000 so
-a partition-leader move recovers within about two cycles. Any property whose name contains
+`isolation.level`, `auto.offset.reset`, `enable.partition.eof`. Any property whose name contains
 `password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is redacted
 from every log and error.
 
@@ -290,10 +290,9 @@ only `ok` / `not ready`:
 | `/healthz` (liveness) | Required threads alive with recent heartbeats; never fails because Kafka is down |
 | `/readyz` (readiness) | Replay complete, last cycle not a complete failure, and finished within 2 × interval |
 
-After every start the exporter replays `__consumer_offsets` (about 2 s for 50,000 records on the
-bench) before it is ready: follow it with `bootstrap_progress_ratio`, `bootstrap_duration_seconds`
-and a log line every 30 s, and set readiness-probe delays to match. Drain times appear about
-60 s after bootstrap, once a rate baseline exists.
+After every start the exporter replays `__consumer_offsets` (about 2 s at 50,000 group-partitions,
+see [Scaling](#scaling-and-tuning)) before it is ready: follow it with `bootstrap_progress_ratio`,
+`bootstrap_duration_seconds` and a log line every 30 s, and set readiness-probe delays to match.
 
 ## Metrics
 Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group-topic (no
@@ -302,25 +301,28 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 | Series | Meaning |
 |---|---|
 | `offset_lag`, `topic_offset_lag` | Backlog in offsets: high watermark − committed offset |
-| `time_seconds`, `topic_time_seconds` | Drain time; `+Inf` when backlog > 0 and no progress was committed in 60 s |
-| `time_capped`, `topic_time_capped` | 1 when drain time is the `MAX_DRAIN_TIME_SECONDS` ceiling |
+| `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
+| `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
 | `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
-| `offset_reset_total` (per group-topic) | Committed offset moved backwards or ahead of the high watermark |
-| `committed_offset`, `high_watermark`, `committed_progress_rate`, ages | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
+| `offset_reset_total` (per group-topic) | Committed offset moved backwards, or ahead of the high watermark; once per partition and event |
+| `committed_offset`, `high_watermark`, `pair_skew_seconds`, `committed_offset_age_seconds`, `watermark_age_seconds`, `offsets_valid_as_of_timestamp_seconds`, `watermark_observed_timestamp_seconds` | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
 
-A missing value is never zero: `stale`, `unavailable`, and `reset` with committed offset ahead of
-the high watermark publish neither backlog nor drain time; `warmup` and `reset` without a 60 s
-baseline publish backlog, and drain time only as `0` when backlog is 0. A topic is `+Inf` if any partition is, and missing if any other is missing.
-`+Inf` breaks `avg()`/`sum()`: aggregate with `max()`, or filter on `state="ok"`.
+A missing value is never zero: `stale`, `unavailable` and `reset` (committed offset ahead of the
+high watermark) publish neither backlog nor lag age; `warmup`, a lagging key on its partition's
+first observation, publishes backlog only. A topic's lag age is missing if any partition's is.
+Lag age reads in steps of one collection interval: 0 when caught up, about one interval (15 s)
+a few records behind a busy partition. Set alert thresholds well above the interval, and treat a
+capped value as at least that old. After a restart, caught-up keys read 0 at once; lagging keys
+are `warmup` for one cycle, then read "at least" values that grow as the history rebuilds.
 
 Exporter health (`kafka_backlog_drain_exporter_`): `up`, `ready`, `bootstrap_complete`,
-`bootstrap_progress_ratio`, `business_metrics_available`, `business_metrics_stale`,
-`last_collection_outcome{outcome}`, `collection_duration_seconds` (histogram),
+`bootstrap_progress_ratio`, `business_metrics_available`/`_stale`,
+`last_collection_outcome{outcome}`, `collection_duration_seconds`,
 `collection_errors_total{error_class}` (`config`, `auth`, `connectivity`, `offset_stream`,
-`watermark`, `calculation`, `metrics_endpoint`; can rise several times per cycle, even in a
-successful one), `watermark_deadline_exceeded_total`,
-`state_capacity_rejected_total`, `group_partitions_monitored`, `build_info`, and more; each has
-a HELP line in `/metrics`. Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
+`watermark`, `calculation`, `metrics_endpoint`; may rise several times per cycle, even a
+successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
+`watermark_history_entries`, `build_info` and more, each with a HELP line in `/metrics`.
+Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
 
 ## Scaling and tuning
 Tested per instance on a local 3-broker CP 8.3 bench at default settings; beyond this is
@@ -332,15 +334,16 @@ untested, not forbidden.
 | Unique topic-partitions those groups read | 12,500 | 0 of 16 cycles `partial` |
 | (for comparison) unique topic-partitions | 50,000 | 18 of 76 cycles `partial`, fail-closed |
 
-Plan about 512 MiB per instance at these limits. The unique topic-partition count usually
-binds first (ten groups reading one 100-partition topic count 100). Past a limit, shard:
-split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
+Plan about 512 MiB per instance at these limits; the watermark history adds about 5 KB per busy
+unique topic-partition at the default 12 h (about 60 MB at 12,500; the exporter's
+`watermark_history_entries` counts them), one entry for an idle one. The unique topic-partition
+count usually binds first (ten groups reading one 100-partition topic count 100). Past a limit,
+shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
 (`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
 each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
 `backlog-drain-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
 health alerts by `instance`. Each shard still
-reads all of `__consumer_offsets`: a filter is not an access boundary. `make itest-all` and the
-demo lab both run two shards and check that every series comes from exactly one.
+reads all of `__consumer_offsets`: a filter is not an access boundary.
 
 | Setting (default) | Change it when | Measured |
 |---|---|---|
@@ -366,8 +369,8 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
-| Drain time missing after a restart | Expected: replay, then the 60 s baseline |
-| Drain time `+Inf` (dashboard: "∞ stopped") / "≥ 1 week" | Backlog with no commits / a week or more, including the `MAX_DRAIN_TIME_SECONDS` cap (default 30 days; exact value in the metrics) |
+| Small "at least" lag ages after a restart | Expected: the history restarted; they grow until it reaches back to when the group fell behind |
+| Lag age marked "(at least)", dashed (`lag_age_capped 1`) | History does not reach back (after a restart, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
 | Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
 | High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |
@@ -376,11 +379,19 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 ## Known limitations
 - Committed offset is not records processed: infrequent committers show step-shaped progress.
 - Backlog counts transaction markers and aborted records; a long open transaction holds
-  `read_committed` consumers back, so drain time reads `+Inf` meanwhile.
+  `read_committed` consumers back, so lag age keeps growing meanwhile.
+- An idle partition whose group stays just below the high watermark (for example at a final
+  transaction marker it never commits past) shows a lag age that grows like a stopped group's.
 - Partitions a group never committed for are not monitored.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
-- No high availability: each restart replays `__consumer_offsets` and loses the 60 s baseline.
+- No high availability: each restart replays `__consumer_offsets` and loses the watermark
+  history, so lagging groups read growing "at least" values until it rebuilds.
+- Lag age reads high by up to the gap between watermark observations (one interval normally,
+  longer after failed cycles), and by up to one `LAG_AGE_COARSE_STEP_SECONDS` step beyond the
+  fine history; beyond `LAG_AGE_MAX_HISTORY_SECONDS` it is only a lower bound.
+- Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`
+  (measured at 50,000): shard.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
 
 ## License

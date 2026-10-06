@@ -150,6 +150,12 @@ services:
         PROBE_HOST: 0.0.0.0
         PROBE_PORT: "8080"
         DIAGNOSTIC_METRICS_ENABLED: "true"
+        # The fastest allowed interval; the three timeouts below are lowered so they still add up
+        # to less than it (1 + 2.5 + 1 = 4.5 s), or the exporter refuses to start.
+        COLLECTION_INTERVAL_SECONDS: "5"
+        OFFSETS_CATCHUP_TIMEOUT_SECONDS: "1"
+        WATERMARK_COLLECTION_DEADLINE_SECONDS: "2.5"
+        WATERMARK_REQUEST_TIMEOUT_MS: "1000"
       MONITORING_GROUP_ID: backlog-drain-exporter-lab-a
       KAFKA_CLIENT_ID: backlog-drain-exporter-lab-a
       GROUP_ALLOWLIST: orders-processor,payments-service,inventory-sync

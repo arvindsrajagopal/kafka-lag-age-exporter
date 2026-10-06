@@ -13,7 +13,7 @@ query against live data.
 
 1. Grafana 10.0 or later (the file's declared minimum; only 11.1 is tested) with a Prometheus
    2.33 or later data source that scrapes the exporter. Grafana versions without bar-gauge
-   manual sizing ignore it: "Current drain time" then scales its rows to the panel instead of
+   manual sizing ignore it: "Current lag age" then scales its rows to the panel instead of
    scrolling. The over-time charts pick their worst 20 once for the whole time range (PromQL
    `@ end()`, Prometheus 2.33+), so each line is continuous instead of breaking whenever ranks
    shuffle.
@@ -25,67 +25,68 @@ query against live data.
 | Dropdown | Source | Notes |
 |---|---|---|
 | Data source | any Prometheus data source | |
-| Exporter | `instance` label of `kafka_backlog_drain_exporter_ready` | shows Prometheus's scrape-target address (host:port); works during startup |
-| Cluster | `cluster` label (`CLUSTER_NAME` on the exporter) | filled once drain metrics are published (after bootstrap) |
+| Exporter | `instance` label of `kafka_backlog_drain_exporter_ready` | shows Prometheus's scrape-target address (host:port); works during startup. On a shared Grafana, relabel `instance` in the scrape config if addresses should not be shown |
+| Cluster | `cluster` label (`CLUSTER_NAME` on the exporter) | filled once lag metrics are published (after bootstrap) |
 | Consumer group, Topic | labels of `kafka_backlog_drain_topic_offset_lag` | same; "All" matches every value, including groups that appear later |
 
 With several exporters or clusters, pick one Cluster: legends show group / topic only.
 
 **Sharded deployments** (several instances with non-overlapping filters, same `CLUSTER_NAME`):
-leave Exporter on "All" to see the whole cluster. Drain time, lag and state series never
-overlap between shards; the status panels (Exporter, Drain-time metrics, Bootstrap) show the
+leave Exporter on "All" to see the whole cluster. Lag age, backlog and state series never
+overlap between shards; the status panels (Exporter, Lag metrics, Bootstrap) show the
 worst instance, so one unhealthy shard is never hidden, and Exporter also reads "Not ready"
 when an instance that reported in the last hour stops answering scrapes. Last collection cycle
 lists every current outcome. Pick one Exporter to see a single shard.
 
-The Exporter dropdown shows Prometheus's `instance` label (the scrape address). On a shared
-Grafana, relabel `instance` in the scrape config to a name if addresses should not be shown.
-
 ## Layout (troubleshooting order)
 
-After an exporter (re)start, offset lag appears within a cycle or two. Drain time shows 0 at
-once where there is no backlog, but anything with backlog needs a 60 s baseline per
-group-partition first (warmup), so drain-time panels can look empty for about a minute. The
-trend charts sample at most once a minute, so their lines take a few more minutes to form.
+After an exporter (re)start, offset lag and lag age appear within a cycle or two; "at least"
+values (see the per-partition table) are explained in [How the exporter works](../../docs/design.md#3-start-up-readiness-and-health).
+The trend charts sample at most once a minute, so their lines take a few minutes to form.
 
-1. **Drain time**: current drain time (worst 20 group/topics), its trend with a grey
-   commit-jitter zone, and offset lag (raw backlog: high watermark minus committed offset).
-2. **Per partition** (collapsed): drain time of the worst 20 partitions (same chart as the
-   trend), their offset lag, a state/backlog/drain-time table (worst 100 by drain time), and
-   committed progress rate, which needs `DIAGNOSTIC_METRICS_ENABLED=true`.
+1. **Lag age**: current lag age (worst 20 group/topics), its trend with a grey healthy zone, and
+   offset lag (raw backlog: high watermark minus committed offset).
+2. **Per partition** (collapsed): lag age of the worst 20 partitions (same chart as the trend),
+   their offset lag, and a state/backlog/lag-age table (worst 100 by lag age) with an "at
+   least" column.
 3. **Exporter internals** (collapsed): ready, metrics publishing or withheld, last cycle outcome,
    untrusted partitions and why, recent errors (the panel's ⓘ says what each type means and
    what to do), bootstrap, monitored counts, freshness, cycle durations.
 
 Reading values:
 
-- **Drain time** reads the same in all four drain-time panels (bar gauge, both charts, table),
-  with automatic units:
+- **Lag age** reads the same in all four lag-age panels (bar gauge, both charts, table), with
+  automatic units:
 
-  | Drain time | Shown as | Colour (bar gauge, table) |
+  | Lag age | Shown as | Colour (bar gauge, table) |
   |---|---|---|
-  | under 5 s | real value | green: commit jitter, caught up (the grey zone on charts) |
-  | 5 s to under 1 hour | real value | yellow: real backlog |
-  | 1 hour to under 1 week | real value | orange |
-  | 1 week or more, including the `MAX_DRAIN_TIME_SECONDS` ceiling (default 30 days) | ≥ 1 week | orange: still moving, slowly |
-  | `+Inf`: backlog with no committed progress | ∞ stopped | red |
+  | under 1 minute | real value | green: healthy, caught up or a cycle or two behind (the grey zone on charts) |
+  | 1 to under 15 minutes | real value | yellow |
+  | 15 minutes to under 1 hour | real value | orange |
+  | 1 hour or more | real value | red |
 
-  The exact value of a week or more stays in the metrics. On charts each line keeps its own
-  colour.
-- **Drain-time charts** share one symlog axis: it fits the data up to the next power of ten
-  (healthy values of a few seconds sit on a 0-10 s axis), its top tick reads "≥ 1 week" when a
-  line is at a week or more, and "∞ stopped" (drawn as the top line) when something is
-  stopped. It never runs on into months or years.
-- **Over-time charts** (drain time, lag, progress rate) all draw 2 px lines without points, at
-  most one point per minute, with a legend table on the right sorted by last value. Each picks its worst
-  20 once for the whole time range, so it never shows more than 20 lines.
+  Lag age reads in steps of the collection interval and errs high: 0 when caught up, about one
+  interval (15 s) a few records behind a busy partition. On charts each line keeps its own colour.
+  The healthy band is four collection intervals. If the exporter runs another
+  `COLLECTION_INTERVAL_SECONDS`, import a tuned copy instead:
+  `.venv/bin/python deploy/grafana/gen_dashboard.py --interval 30 > backlog-drain-30s.json`.
+- **"At least" values** (`lag_age_capped` 1: after an exporter restart, or at
+  `LAG_AGE_MAX_HISTORY_SECONDS`) read "(at least)" after the group/topic name in the bar gauge and
+  chart legends, are drawn dashed on charts, and have a "yes" in the table's "at least" column:
+  the true age may be higher.
+- **Lag-age charts** share one symlog axis: it fits the data up to the next power of ten
+  (healthy values sit on a 0-10 s or 0-100 s axis) and draws 0, the normal caught-up value.
+- **Over-time charts** (lag age and lag) all draw 2 px lines without points, at most one point
+  per minute, with a legend table on the right sorted by last value. Each picks its worst 20
+  once for the whole time range, so it never shows more than 20 group/topics or partitions; one
+  whose value turns "at least" continues as a second, dashed line.
 - **A missing value is never zero.**
-  - Drain time is omitted while a partition is stale, unavailable or reset, or has backlog but
-    under 60 s of history (warmup, e.g. after an exporter restart); zero backlog always shows 0.
+  - Lag age is omitted while a partition is stale, unavailable or reset, and on a lagging
+    partition's first observation (warmup); a caught-up partition always shows 0.
   - Backlog is omitted only while a partition is stale or unavailable, or its committed offset
     is ahead of the high watermark (reset); it is shown during warmup.
-  - A group/topic is omitted when any of its partitions is, except that drain time shows ∞ if
-    another of its partitions is stopped.
+  - A group/topic is omitted when any of its partitions is. The full rules:
+    [How the exporter works](../../docs/design.md#4-per-partition-states), section 4.
 - **Untrusted partitions** reads "Not known yet" until bootstrap completes, since there is no
   per-partition state before then.
 - **Exporter "Not ready"** means bootstrap replay is still running, the last collection cycle
@@ -96,5 +97,4 @@ Reading values:
   up to `SNAPSHOT_GRACE_SECONDS` after a failure.
 - Panels show the worst 20 (the table the worst 100) so large clusters stay fast; use the
   filters to see others.
-  Drain time is only ever aggregated with `max`/`topk`, never `avg`/`sum`, because `+Inf`
-  breaks them.
+  Lag age is aggregated with `max`/`topk`: a group/topic is as far behind as its worst partition.

@@ -17,123 +17,126 @@ from backlog_drain_exporter import offsets_stream
 from backlog_drain_exporter.config import Settings
 from backlog_drain_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, Publisher
 from backlog_drain_exporter.engine import (
-    DrainResult,
-    KeyObservation,
     KeyState,
-    ProgressRate,
-    aggregate_group_topic,
-    evaluate_key,
+    LagAgeInputs,
+    LagAgeResult,
+    aggregate_lag_age,
+    evaluate_lag_age,
 )
 from backlog_drain_exporter.log import JsonFormatter, is_secret_field, redact_fields
-from backlog_drain_exporter.state import StreamState, ring_buffer_capacity
+from backlog_drain_exporter.state import StreamState
 
 _MAX_PAIR_SKEW_SECONDS = 30.0
-_MAX_DRAIN_TIME_SECONDS = 2_592_000.0
-
-_rates = st.one_of(st.none(), st.floats(min_value=-1_000.0, max_value=1_000.0, allow_nan=False))
-_progress_rates = st.builds(ProgressRate, rate=_rates, backward_movement=st.booleans())
-_observations = st.builds(
-    KeyObservation,
-    committed_offset=st.integers(min_value=0, max_value=10**9),
-    high_watermark=st.one_of(st.none(), st.integers(min_value=0, max_value=10**9)),
-    pair_skew_seconds=st.floats(min_value=0.0, max_value=120.0, allow_nan=False),
-    rate=_progress_rates,
-    previously_reset=st.booleans(),
-)
+_MAX_HISTORY_SECONDS = 43_200.0
 
 
-def _evaluate(observation: KeyObservation) -> DrainResult:
-    return evaluate_key(
-        observation,
+@st.composite
+def _inputs(draw: st.DrawFn, *, caught_up: bool = False) -> LagAgeInputs:
+    committed = draw(st.integers(min_value=0, max_value=10**9))
+    if caught_up:
+        high_watermark: int | None = committed
+    else:
+        high_watermark = draw(st.one_of(st.none(), st.integers(min_value=0, max_value=10**9)))
+    watermarks = sorted(set(draw(st.lists(st.integers(min_value=0, max_value=10**9), max_size=8))))
+    if high_watermark is not None and (not watermarks or watermarks[-1] < high_watermark):
+        watermarks.append(high_watermark)
+    gaps = draw(
+        st.lists(
+            st.floats(min_value=0.1, max_value=10_000.0),
+            min_size=len(watermarks),
+            max_size=len(watermarks),
+        )
+    )
+    seen, t = [], 0.0
+    for gap in gaps:
+        t += gap
+        seen.append(t)
+    return LagAgeInputs(
+        committed_offset=committed,
+        high_watermark=high_watermark,
+        pair_skew_seconds=draw(st.floats(min_value=0.0, max_value=120.0, allow_nan=False)),
+        history_watermarks=watermarks,
+        history_seen=seen,
+        history_started_at=draw(st.floats(min_value=0.0, max_value=seen[0] if seen else 0.0)),
+        previously_truncated=draw(st.booleans()),
         max_pair_skew_seconds=_MAX_PAIR_SKEW_SECONDS,
-        max_drain_time_seconds=_MAX_DRAIN_TIME_SECONDS,
+        max_history_seconds=_MAX_HISTORY_SECONDS,
     )
 
 
-@given(observation=_observations)
-def test_published_lag_and_drain_time_are_never_negative(observation: KeyObservation) -> None:
-    result = _evaluate(observation)
+@given(inputs=_inputs())
+def test_published_lag_and_lag_age_are_never_negative_nor_above_the_maximum(
+    inputs: LagAgeInputs,
+) -> None:
+    result = evaluate_lag_age(inputs).result
     if result.raw_backlog is not None:
         assert result.raw_backlog >= 0
-    if result.drain_time_seconds is not None:
-        assert result.drain_time_seconds >= 0.0
+    if result.lag_age_seconds is not None:
+        assert 0.0 <= result.lag_age_seconds <= _MAX_HISTORY_SECONDS
 
 
-@given(
-    committed_offset=st.integers(min_value=0, max_value=10**9),
-    pair_skew_seconds=st.floats(min_value=0.0, max_value=_MAX_PAIR_SKEW_SECONDS, allow_nan=False),
-    rate=_progress_rates,
-    previously_reset=st.booleans(),
-)
-def test_zero_backlog_always_drains_in_zero_seconds(
-    committed_offset: int, pair_skew_seconds: float, rate: ProgressRate, previously_reset: bool
-) -> None:
-    observation = KeyObservation(
-        committed_offset=committed_offset,
-        high_watermark=committed_offset,
-        pair_skew_seconds=pair_skew_seconds,
-        rate=rate,
-        previously_reset=previously_reset,
-    )
-    result = _evaluate(observation)
+@given(inputs=_inputs(caught_up=True))
+def test_zero_backlog_always_has_zero_lag_age(inputs: LagAgeInputs) -> None:
+    result = evaluate_lag_age(inputs).result
+    if result.state in (KeyState.STALE, KeyState.UNAVAILABLE):
+        return  # skewed: nothing published
     assert result.raw_backlog == 0
-    assert result.drain_time_seconds == 0.0
+    assert result.lag_age_seconds == 0.0
     assert result.capped is False
 
 
-@given(observation=_observations)
-def test_missing_stale_or_unavailable_data_is_never_a_zero(observation: KeyObservation) -> None:
-    result = _evaluate(observation)
+@given(inputs=_inputs())
+def test_missing_stale_or_unavailable_data_is_never_a_zero(inputs: LagAgeInputs) -> None:
+    result = evaluate_lag_age(inputs).result
     if result.state in (KeyState.STALE, KeyState.UNAVAILABLE):
         assert result.raw_backlog is None
-        assert result.drain_time_seconds is None
+        assert result.lag_age_seconds is None
     if result.raw_backlog is None:
-        assert result.drain_time_seconds is None  # never withheld-backlog-but-published-time
+        assert result.lag_age_seconds is None  # never withheld-backlog-but-published-age
+    if result.lag_age_seconds == 0.0:
+        assert result.raw_backlog == 0  # zero lag age only when caught up
 
 
-_drain_results = st.builds(
-    DrainResult,
+_results = st.builds(
+    LagAgeResult,
     state=st.sampled_from(list(KeyState)),
     raw_backlog=st.one_of(st.none(), st.integers(min_value=0, max_value=10**6)),
-    drain_time_seconds=st.one_of(
-        st.none(),
-        st.just(float("inf")),
-        st.floats(min_value=0.0, max_value=_MAX_DRAIN_TIME_SECONDS, allow_nan=False),
+    lag_age_seconds=st.one_of(
+        st.none(), st.floats(min_value=0.0, max_value=_MAX_HISTORY_SECONDS, allow_nan=False)
     ),
     capped=st.booleans(),
 )
 
 
-@given(partitions=st.lists(_drain_results, min_size=1, max_size=6))
+@given(partitions=st.lists(_results, min_size=1, max_size=6))
 def test_aggregate_never_turns_a_missing_partition_into_zero(
-    partitions: list[DrainResult],
+    partitions: list[LagAgeResult],
 ) -> None:
-    aggregate = aggregate_group_topic(partitions, _MAX_DRAIN_TIME_SECONDS)
+    aggregate = aggregate_lag_age(partitions)
     lags = [p.raw_backlog for p in partitions]
     if any(lag is None for lag in lags):
         assert aggregate.offset_lag is None
     else:
         assert aggregate.offset_lag == sum(lag for lag in lags if lag is not None)
-    if aggregate.offset_lag is not None:
-        assert aggregate.offset_lag >= 0
-    if aggregate.drain_time_seconds not in (None, float("inf")):
-        assert aggregate.drain_time_seconds is not None
-        assert aggregate.drain_time_seconds >= 0.0
+    ages = [p.lag_age_seconds for p in partitions]
+    if any(age is None for age in ages):
+        assert aggregate.lag_age_seconds is None
+    else:
+        assert aggregate.lag_age_seconds == max(age for age in ages if age is not None)
+        assert aggregate.lag_age_capped == any(p.capped for p in partitions)
 
 
 @given(count=st.integers(min_value=1, max_value=6), state=st.sampled_from(list(KeyState)))
-def test_aggregate_of_all_zero_backlog_partitions_drains_in_zero_seconds(
-    count: int, state: KeyState
-) -> None:
-    partitions = [DrainResult(state, 0, 0.0, False) for _ in range(count)]
-    aggregate = aggregate_group_topic(partitions, _MAX_DRAIN_TIME_SECONDS)
+def test_aggregate_of_all_caught_up_partitions_is_zero(count: int, state: KeyState) -> None:
+    partitions = [LagAgeResult(state, 0, 0.0, False) for _ in range(count)]
+    aggregate = aggregate_lag_age(partitions)
     assert aggregate.offset_lag == 0
-    assert aggregate.drain_time_seconds == 0.0
-    assert aggregate.drain_time_capped is False
+    assert aggregate.lag_age_seconds == 0.0
+    assert aggregate.lag_age_capped is False
 
 
 def _business(size: int) -> BusinessSnapshot:
-    keys = {("g", "t", i): DrainResult(KeyState.OK, i, float(i), False) for i in range(size)}
+    keys = {("g", "t", i): LagAgeResult(KeyState.OK, i, float(i), False) for i in range(size)}
     return BusinessSnapshot(keys=keys, topics={})
 
 
@@ -177,7 +180,7 @@ def test_published_business_always_comes_from_exactly_one_cycle(
         }
         assert not business.topics
         assert all(
-            r.raw_backlog is None and r.drain_time_seconds is None for r in business.keys.values()
+            r.raw_backlog is None and r.lag_age_seconds is None for r in business.keys.values()
         )
 
 
@@ -289,7 +292,9 @@ def _settings(**overrides: object) -> Settings:
         "allow_pair_skew_below_recommended": False,
         "fail_closed": True,
         "snapshot_grace_seconds": 0,
-        "max_drain_time_seconds": 2592000,
+        "lag_age_fine_history_seconds": 3600,
+        "lag_age_coarse_step_seconds": 900,
+        "lag_age_max_history_seconds": 43200,
         "max_group_partitions": 100_000,
         "state_gc_cycles": 20,
         "group_allowlist": (),
@@ -543,28 +548,21 @@ def test_json_formatter_never_emits_a_secret_value(value: str) -> None:
 def test_key_count_never_exceeds_configured_capacity(
     max_group_partitions: int, partitions: list[tuple[str, str, int]]
 ) -> None:
-    state = StreamState(max_group_partitions=max_group_partitions, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=max_group_partitions)
     for offset, (group, topic, partition) in enumerate(partitions):
         state.apply_commit(group, topic, partition, offset=offset, coordinator_partition=0)
         assert len(state) <= max_group_partitions
 
 
-@given(
-    collection_interval_seconds=st.floats(min_value=1.0, max_value=120.0, allow_nan=False),
-    sample_count=st.integers(min_value=0, max_value=500),
-)
+@given(commit_count=st.integers(min_value=0, max_value=500))
 @hyp_settings(max_examples=50)
-def test_per_key_sample_buffer_is_bounded_regardless_of_commit_rate(
-    collection_interval_seconds: float, sample_count: int
-) -> None:
-    state = StreamState(
-        max_group_partitions=10, collection_interval_seconds=collection_interval_seconds
-    )
+def test_per_key_state_is_one_cut_regardless_of_commit_rate(commit_count: int) -> None:
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=0, coordinator_partition=0)
-    capacity = ring_buffer_capacity(collection_interval_seconds)
 
-    for cut_at in range(sample_count):
-        state.record_sample("g", "t", 0, cut_at=float(cut_at))
+    for offset in range(commit_count):
+        state.apply_commit("g", "t", 0, offset=offset, coordinator_partition=0)
+        state.cut_partition(0)
         key_state = state.get("g", "t", 0)
         assert key_state is not None
-        assert len(key_state.samples) <= capacity
+        assert key_state.cut_offset == offset

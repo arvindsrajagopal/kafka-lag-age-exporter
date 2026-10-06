@@ -40,7 +40,9 @@ def _settings(**overrides: Any) -> Settings:
         "allow_pair_skew_below_recommended": False,
         "fail_closed": True,
         "snapshot_grace_seconds": 5,
-        "max_drain_time_seconds": 2592000,
+        "lag_age_fine_history_seconds": 3600,
+        "lag_age_coarse_step_seconds": 900,
+        "lag_age_max_history_seconds": 43200,
         "max_group_partitions": 100_000,
         "state_gc_cycles": 2,
         "group_allowlist": (),
@@ -319,7 +321,7 @@ def test_monitored_counts_come_from_the_cycle_scoped_fields_not_a_live_state_sca
 
 
 def test_capacity_gauges_and_rejected_total() -> None:
-    state = StreamState(max_group_partitions=2, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=2)
     state.apply_commit("g1", "t1", 0, 10, coordinator_partition=0)  # 1/2
     state.apply_commit("g1", "t2", 0, 10, coordinator_partition=0)  # 2/2: at capacity
     state.apply_commit("g2", "t1", 1, 10, coordinator_partition=0)  # rejected: over capacity
@@ -337,16 +339,22 @@ def test_configured_value_passthroughs() -> None:
         collection_interval_seconds=20,
         max_pair_skew_seconds=45,
         snapshot_grace_seconds=6,
-        max_drain_time_seconds=999,
+        lag_age_max_history_seconds=7200,
     )
 
-    output = _render(_ctx(settings=settings), _publisher(), ExporterHealth())
+    output = _render(
+        _ctx(settings=settings, cycle_state=CycleState(watermark_history_entries=2)),
+        _publisher(),
+        ExporterHealth(),
+    )
 
     assert "kafka_backlog_drain_exporter_collection_interval_seconds 20.0" in output
-    assert "kafka_backlog_drain_exporter_progress_window_seconds 60.0" in output
     assert "kafka_backlog_drain_exporter_maximum_acceptable_pair_skew_seconds 45.0" in output
     assert "kafka_backlog_drain_exporter_snapshot_grace_seconds 6.0" in output
-    assert "kafka_backlog_drain_exporter_max_drain_time_seconds 999.0" in output
+    assert "kafka_backlog_drain_exporter_lag_age_max_history_seconds 7200.0" in output
+    assert "kafka_backlog_drain_exporter_watermark_history_entries 2.0" in output
+    assert "progress_window_seconds" not in output
+    assert "max_drain_time_seconds" not in output
 
 
 def test_remaining_counters() -> None:

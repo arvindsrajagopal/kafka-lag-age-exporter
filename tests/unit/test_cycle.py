@@ -21,8 +21,15 @@ from backlog_drain_exporter.engine import KeyState
 from backlog_drain_exporter.state import StreamState
 
 
+def _prior_cut(state: StreamState, group: str, topic: str, partition: int) -> None:
+    """Give a key the cut an earlier cycle would have taken, through the real cut."""
+    key_state = state.get(group, topic, partition)
+    assert key_state is not None
+    state.cut_partition(key_state.coordinator_partition)
+
+
 def test_empty_monitored_set_is_a_successful_ready_cycle() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     ctx = bootstrapped_ctx(FakeBarrierConsumer({0: (0, 0)}), FakeAdminClient({}), state, {0: 0})
 
     result = cycle.run_cycle(ctx)
@@ -33,12 +40,12 @@ def test_empty_monitored_set_is_a_successful_ready_cycle() -> None:
 
 
 def test_barrier_timeout_marks_only_its_keys_stale_others_unaffected() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g1", "t", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g1", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g1", "t", 0)
     state.apply_commit("g2", "t", 1, offset=5, coordinator_partition=1)
-    state.record_sample("g2", "t", 1, cut_at=0.0)
-    state.record_sample("g2", "t", 1, cut_at=100.0)
+    _prior_cut(state, "g2", "t", 1)
+    _prior_cut(state, "g2", "t", 1)
 
     consumer = FakeBarrierConsumer({0: (0, 10), 1: (0, 5)}, failures={0})
     admin = FakeAdminClient({("t", 0): ok_future(10), ("t", 1): ok_future(5)})
@@ -53,11 +60,11 @@ def test_barrier_timeout_marks_only_its_keys_stale_others_unaffected() -> None:
 
 
 def test_watermark_failure_marks_only_dependent_key_unavailable() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g1", "t1", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g1", "t1", 0, cut_at=0.0)
+    _prior_cut(state, "g1", "t1", 0)
     state.apply_commit("g2", "t2", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g2", "t2", 0, cut_at=0.0)
+    _prior_cut(state, "g2", "t2", 0)
 
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient(
@@ -76,7 +83,7 @@ def test_watermark_failure_marks_only_dependent_key_unavailable() -> None:
 
 
 def test_complete_failure_when_barrier_fails_every_partition() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
     consumer = FakeBarrierConsumer({}, failures={0})
     ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 0})
@@ -87,9 +94,9 @@ def test_complete_failure_when_barrier_fails_every_partition() -> None:
 
 
 def test_complete_failure_when_every_watermark_fails() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient(
         {("t", 0): err_future(KafkaException(KafkaError(KafkaError._TRANSPORT)))}
@@ -104,7 +111,7 @@ def test_complete_failure_when_every_watermark_fails() -> None:
 def test_run_cycle_computes_monitored_counts_from_its_own_locked_scan() -> None:
     """These three counts are computed once here (reusing the scan `run_cycle` already
     takes under `state.condition`), not re-scanned by the metrics collector on every scrape."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g1", "t1", 0, offset=5, coordinator_partition=0)
     state.apply_commit("g1", "t2", 0, offset=5, coordinator_partition=0)
     state.apply_commit("g2", "t1", 1, offset=5, coordinator_partition=1)
@@ -124,7 +131,7 @@ def test_run_cycle_computes_monitored_counts_from_its_own_locked_scan() -> None:
 
 def test_unhandled_exception_is_a_complete_failure() -> None:
     """With no known keys; known keys become `stale` (test_cycle_resets.py)."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     consumer = FakeBarrierConsumer({}, raises=ValueError("unexpected"))
     ctx = make_ctx(consumer, FakeAdminClient({}), state, {0: 0})
 
@@ -137,7 +144,7 @@ def test_unhandled_exception_is_a_complete_failure() -> None:
 def test_unhandled_exception_resets_the_cycle_scoped_health_fields() -> None:
     """Empty-values rule: a failed cycle must not keep exporting an earlier successful
     cycle's `max_pair_skew_seconds` or either age."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     consumer = FakeBarrierConsumer({}, raises=ValueError("unexpected"))
     ctx = make_ctx(consumer, FakeAdminClient({}), state, {0: 0})
     ctx.cycle_state.max_pair_skew_seconds = 12.0
@@ -158,11 +165,11 @@ def test_unknown_topic_gc_advances_and_a_valid_answer_resets() -> None:
     A second, always-healthy key keeps the cycle `partial` rather than a `complete_failure` (which
     would never advance GC) while `t`'s watermark keeps failing as `unknown_topic`.
     """
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15, state_gc_cycles=2)
+    state = StreamState(max_group_partitions=10, state_gc_cycles=2)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     state.apply_commit("g", "healthy", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g", "healthy", 0, cut_at=0.0)
+    _prior_cut(state, "g", "healthy", 0)
     consumer = FakeBarrierConsumer({0: (0, 5)})
     ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 5})
 
@@ -190,11 +197,40 @@ def test_unknown_topic_gc_advances_and_a_valid_answer_resets() -> None:
     assert ("g", "t") in result.emptied_group_topics
 
 
+def test_history_entries_gauge_drops_in_the_cycle_gc_deletes_the_last_key() -> None:
+    state = StreamState(max_group_partitions=10, state_gc_cycles=1)
+    state.apply_commit("g", "gone", 0, offset=5, coordinator_partition=0)
+    state.apply_commit("g", "healthy", 0, offset=5, coordinator_partition=0)
+    consumer = FakeBarrierConsumer({0: (0, 5)})
+    ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 5})
+    ctx.admin = BarrierAdmin(
+        consumer, FakeAdminClient({("gone", 0): ok_future(9), ("healthy", 0): ok_future(5)})
+    )
+    cycle.run_cycle(ctx)
+    assert ctx.cycle_state.watermark_history_entries == 2
+
+    ctx.admin = BarrierAdmin(
+        consumer,
+        FakeAdminClient(
+            {
+                ("gone", 0): err_future(
+                    KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART))
+                ),
+                ("healthy", 0): ok_future(5),
+            }
+        ),
+    )
+    cycle.run_cycle(ctx)  # GC deletes the "gone" key and its history in this cycle
+
+    assert state.get("g", "gone", 0) is None
+    assert ctx.cycle_state.watermark_history_entries == 1
+
+
 def test_decode_error_key_is_stale_and_recovers_on_next_commit() -> None:
     """A decode error forces `stale` even with a fresh cut, until it recovers."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     state.record_decode_error("g", "t", 0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient({("t", 0): ok_future(10)})
@@ -211,32 +247,32 @@ def test_decode_error_key_is_stale_and_recovers_on_next_commit() -> None:
     assert result.business.keys[("g", "t", 0)].state != KeyState.STALE
 
 
-def test_backward_movement_increments_reset_counter_once_and_clears_buffer() -> None:
-    """Counted once per event; the buffer keeps only the post-event sample."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+def test_backward_movement_counts_one_reset_and_keeps_a_valid_lag_age() -> None:
+    """A group rewound behind the topic's end is counted once and reads its age from the history."""
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient({("t", 0): ok_future(200)})
     ctx = bootstrapped_ctx(consumer, admin, state, {0: 10})
+    cycle.run_cycle(ctx)
     state.apply_commit("g", "t", 0, offset=50, coordinator_partition=0)
 
     result = cycle.run_cycle(ctx)
 
-    assert result.business.keys[("g", "t", 0)].state == KeyState.RESET
+    key = result.business.keys[("g", "t", 0)]
+    assert (key.state, key.raw_backlog, key.capped) == (KeyState.OK, 150, True)
     assert state.offset_reset_total("g", "t") == 1
-    assert len(state.get("g", "t", 0).samples) == 1  # type: ignore[union-attr]
+    assert result.business.topics[("g", "t")].reset_total == 1
 
     cycle.run_cycle(ctx)  # no further movement: not a new event
-
     assert state.offset_reset_total("g", "t") == 1
 
 
 def test_truncation_increments_reset_counter_once_while_held() -> None:
     """Committed > high_watermark counts once, not every cycle it persists."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=150, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient({("t", 0): ok_future(100)})
     ctx = bootstrapped_ctx(consumer, admin, state, {0: 10})
@@ -251,13 +287,11 @@ def test_truncation_increments_reset_counter_once_while_held() -> None:
 
 
 def test_topic_aggregate_carries_the_reset_total() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
-    state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    state = StreamState(max_group_partitions=10)
+    state.apply_commit("g", "t", 0, offset=150, coordinator_partition=0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
-    admin = FakeAdminClient({("t", 0): ok_future(200)})
+    admin = FakeAdminClient({("t", 0): ok_future(100)})  # committed ahead: a truncation
     ctx = bootstrapped_ctx(consumer, admin, state, {0: 10})
-    state.apply_commit("g", "t", 0, offset=50, coordinator_partition=0)  # backward movement
 
     result = cycle.run_cycle(ctx)
 
@@ -265,9 +299,9 @@ def test_topic_aggregate_carries_the_reset_total() -> None:
 
 
 def test_diagnostics_omitted_when_disabled() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient({("t", 0): ok_future(200)})
     ctx = bootstrapped_ctx(consumer, admin, state, {0: 10})
@@ -278,9 +312,9 @@ def test_diagnostics_omitted_when_disabled() -> None:
 
 
 def test_diagnostics_populated_when_enabled() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    _prior_cut(state, "g", "t", 0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     admin = FakeAdminClient({("t", 0): ok_future(200)})
     ctx = bootstrapped_ctx(consumer, admin, state, {0: 10})
@@ -296,7 +330,7 @@ def test_diagnostics_populated_when_enabled() -> None:
 
 def test_emptied_group_topics_includes_deletes_from_outside_the_cycle() -> None:
     """A tombstone delete applied between cycles is collected too, not only GC deletions."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
     consumer = FakeBarrierConsumer({0: (0, 0)})
     ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 0})
@@ -311,9 +345,9 @@ def _cycle_result(
     outcome: cycle.CycleOutcome, *, completed_at: float, bootstrap_complete: bool = True
 ) -> cycle.CycleResult:
     business = cycle.BusinessSnapshot(
-        keys={("g", "t", 0): cycle.DrainResult(KeyState.OK, 5, 1.0, False)}
+        keys={("g", "t", 0): cycle.LagAgeResult(KeyState.OK, 5, 1.0, False)}
         if outcome != cycle.CycleOutcome.FAILURE
-        else {("g", "t", 0): cycle.DrainResult(KeyState.STALE, None, None, False)},
+        else {("g", "t", 0): cycle.LagAgeResult(KeyState.STALE, None, None, False)},
         topics={},
     )
     return cycle.CycleResult(outcome, business, completed_at, bootstrap_complete, ())
@@ -358,8 +392,8 @@ def test_publisher_partial_outcome_stays_available_with_omitted_keys() -> None:
     )
     business = cycle.BusinessSnapshot(
         keys={
-            ("g", "t", 0): cycle.DrainResult(KeyState.OK, 5, 1.0, False),
-            ("g", "t", 1): cycle.DrainResult(KeyState.STALE, None, None, False),
+            ("g", "t", 0): cycle.LagAgeResult(KeyState.OK, 5, 1.0, False),
+            ("g", "t", 1): cycle.LagAgeResult(KeyState.STALE, None, None, False),
         },
         topics={},
     )

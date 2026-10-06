@@ -96,7 +96,7 @@ def test_empty_partition_passes_immediately_and_cuts_its_keys() -> None:
     assert result.timed_out_partitions == frozenset()
     key_state = state.get("g", "t", 0)
     assert key_state is not None
-    assert key_state.samples[-1][0] == 42
+    assert key_state.cut_offset == 42
     assert 0 in barrier_state.offsets_valid_as_of
 
 
@@ -153,7 +153,7 @@ def test_waits_for_applied_position_to_catch_up_then_cuts() -> None:
     assert result.passed_partitions == frozenset({0})
     key_state = state.get("g", "t", 0)
     assert key_state is not None
-    assert key_state.samples[-1][0] == 7
+    assert key_state.cut_offset == 7
 
 
 def test_partition_that_never_catches_up_times_out_without_a_cut() -> None:
@@ -170,7 +170,7 @@ def test_partition_that_never_catches_up_times_out_without_a_cut() -> None:
     assert barrier_state.collection_errors_total == 1
     key_state = state.get("g", "t", 0)
     assert key_state is not None
-    assert len(key_state.samples) == 0
+    assert key_state.cut_offset is None
     assert 0 not in barrier_state.offsets_valid_as_of
 
 
@@ -359,7 +359,7 @@ def test_query_error_fails_the_partition_without_a_cut() -> None:
     assert barrier_state.collection_errors_total == 1
     key_state = state.get("g", "t", 0)
     assert key_state is not None
-    assert len(key_state.samples) == 0
+    assert key_state.cut_offset is None
 
 
 def test_bootstrap_complete_once_every_partition_has_passed_at_least_once() -> None:

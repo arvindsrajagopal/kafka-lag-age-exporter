@@ -19,7 +19,7 @@ from cycle_fakes import (
 )
 
 from backlog_drain_exporter import cycle
-from backlog_drain_exporter.engine import DrainResult, KeyState
+from backlog_drain_exporter.engine import KeyState, LagAgeResult
 from backlog_drain_exporter.state import StreamState
 
 _KEY = ("g", "t", 0)
@@ -34,7 +34,7 @@ def _answer(ctx: cycle.CycleContext, consumer: Any, answers: dict[tuple[str, int
 
 
 def _state() -> StreamState:
-    return StreamState(max_group_partitions=10, collection_interval_seconds=15, state_gc_cycles=2)
+    return StreamState(max_group_partitions=10, state_gc_cycles=2)
 
 
 def test_truncation_held_through_an_unavailable_cycle_counts_once() -> None:
@@ -54,21 +54,44 @@ def test_truncation_held_through_an_unavailable_cycle_counts_once() -> None:
     assert state.offset_reset_total("g", "t") == 1
 
 
-def test_backward_movement_in_an_unavailable_cycle_is_reset_next_cycle() -> None:
-    """The event starts `reset` even when that cycle's own state is `unavailable`."""
+def test_a_failed_or_negative_watermark_leaves_the_history_intact() -> None:
+    """Only valid answers reach the history: a -1001 would otherwise look like a recreated topic."""
     state = _state()
-    state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
+    state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
     consumer = FakeBarrierConsumer({0: (0, 10)})
     ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 10})
-    state.apply_commit("g", "t", 0, offset=50, coordinator_partition=0)
+    _answer(ctx, consumer, {("t", 0): ok_future(10)})
+    cycle.run_cycle(ctx)
+    history = state.watermark_history("t", 0)
+    assert history is not None
+    before = (list(history.watermarks), list(history.seen), history.started_at)
 
-    _answer(ctx, consumer, {("t", 0): _transport_error()})
-    assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.UNAVAILABLE
-    assert state.offset_reset_total("g", "t") == 1
-    _answer(ctx, consumer, {("t", 0): ok_future(200)})
+    for answer in (ok_future(-1001), _transport_error()):
+        _answer(ctx, consumer, {("t", 0): answer})
+        assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.UNAVAILABLE
+        after = state.watermark_history("t", 0)
+        assert after is not None
+        assert (list(after.watermarks), list(after.seen), after.started_at) == before
 
-    assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.RESET
+
+def test_an_unknown_topic_answer_drops_the_history_so_a_recreated_topic_starts_anew() -> None:
+    """The recreated topic may already be past the old high watermark, which no decrease reveals."""
+    state = _state()
+    state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
+    consumer = FakeBarrierConsumer({0: (0, 10)})
+    ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 10})
+    _answer(ctx, consumer, {("t", 0): ok_future(1000)})
+    cycle.run_cycle(ctx)
+    unknown = err_future(KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART)))
+
+    _answer(ctx, consumer, {("t", 0): unknown})
+    cycle.run_cycle(ctx)
+    assert state.watermark_history("t", 0) is None
+
+    _answer(ctx, consumer, {("t", 0): ok_future(1500)})
+    cycle.run_cycle(ctx)
+    history = state.watermark_history("t", 0)
+    assert history is not None and list(history.watermarks) == [1500]
 
 
 def test_key_created_after_its_cut_is_stale_and_not_queried() -> None:
@@ -79,8 +102,8 @@ def test_key_created_after_its_cut_is_stale_and_not_queried() -> None:
     ctx = bootstrapped_ctx(consumer, FakeAdminClient({("t", 0): ok_future(10)}), state, {0: 10})
     original_cut = state.cut_partition
 
-    def cut_then_new_commit(partition: int, cut_at: float) -> None:
-        original_cut(partition, cut_at)
+    def cut_then_new_commit(partition: int) -> None:
+        original_cut(partition)
         state.apply_commit("g", "t", 1, offset=5, coordinator_partition=0)  # poll thread, racing
 
     state.cut_partition = cut_then_new_commit  # type: ignore[method-assign,assignment]
@@ -113,25 +136,6 @@ def test_a_pair_emptied_by_gc_leaves_the_cycle_result() -> None:
     assert ("g", "healthy") in result.business.topics
 
 
-def test_a_reset_seen_in_the_cycle_that_gc_deletes_the_key_is_not_counted() -> None:
-    """The emptied pair's counter must not be recreated by that key's last event."""
-    state = _state()
-    state.apply_commit("g", "t", 0, offset=100, coordinator_partition=0)
-    state.record_sample("g", "t", 0, cut_at=0.0)
-    state.apply_commit("g", "healthy", 0, offset=5, coordinator_partition=0)
-    consumer = FakeBarrierConsumer({0: (0, 5)})
-    unknown = err_future(KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART)))
-    ctx = bootstrapped_ctx(consumer, FakeAdminClient({}), state, {0: 5})
-    _answer(ctx, consumer, {("t", 0): unknown, ("healthy", 0): ok_future(5)})
-    cycle.run_cycle(ctx)  # GC count 1 of 2
-    state.apply_commit("g", "t", 0, offset=50, coordinator_partition=0)  # backward, same cycle
-
-    cycle.run_cycle(ctx)  # GC count 2 of 2: deleted, with a backward move in view
-
-    assert state.get("g", "t", 0) is None
-    assert state.offset_reset_total("g", "t") == 0
-
-
 def test_an_internal_error_publishes_every_known_key_as_stale() -> None:
     """The state series stays present during any complete failure: with no fresh
     evaluation this cycle, `stale` is each key's state. No values are published."""
@@ -149,7 +153,7 @@ def test_an_internal_error_publishes_every_known_key_as_stale() -> None:
     publisher.publish(result)
 
     assert result.outcome is cycle.CycleOutcome.FAILURE
-    stale = DrainResult(KeyState.STALE, None, None, False)
+    stale = LagAgeResult(KeyState.STALE, None, None, False)
     published = publisher.business
     assert published is not None
     assert published.keys == {("g", "t", 0): stale, ("g", "u", 3): stale}

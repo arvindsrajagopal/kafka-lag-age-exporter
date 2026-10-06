@@ -32,7 +32,7 @@ from .cycle import (
 from .engine import KeyState
 from .http_server import MetricsServer, MetricsServerHooks, TlsFiles
 from .probes import Heartbeat, MonitoredThread, ProbeServer, healthz_ok, max_heartbeat_age_seconds
-from .state import StreamState
+from .state import HistoryLimits, StreamState
 from .watermarks import WatermarkCollectorState, classify_watermark_error
 
 logger = logging.getLogger(__name__)
@@ -153,8 +153,12 @@ def build_context(
     """
     state = StreamState(
         max_group_partitions=settings.max_group_partitions,
-        collection_interval_seconds=settings.collection_interval_seconds,
         state_gc_cycles=settings.state_gc_cycles,
+        history_limits=HistoryLimits(
+            fine_history_seconds=settings.lag_age_fine_history_seconds,
+            coarse_step_seconds=settings.lag_age_coarse_step_seconds,
+            max_history_seconds=settings.lag_age_max_history_seconds,
+        ),
     )
     return CycleContext(
         consumer=consumer,

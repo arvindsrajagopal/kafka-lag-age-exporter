@@ -26,7 +26,6 @@ from backlog_drain_exporter.cycle import (
     GroupTopicPartition,
     Publisher,
 )
-from backlog_drain_exporter.engine import PROGRESS_WINDOW_SECONDS
 
 _NAMESPACE = "kafka_backlog_drain"
 _REVISION_ENV = "BACKLOG_DRAIN_EXPORTER_REVISION"  # set by the image build
@@ -56,25 +55,25 @@ def _key_families(business: BusinessSnapshot, cluster: str) -> Iterator[Metric]:
     lag = GaugeMetricFamily(
         f"{_NAMESPACE}_offset_lag", "Raw backlog in offsets.", labels=_KEY_LABELS
     )
-    drain_time = GaugeMetricFamily(
-        f"{_NAMESPACE}_time_seconds",
-        "Time to drain the backlog at the current rate.",
+    lag_age = GaugeMetricFamily(
+        f"{_NAMESPACE}_lag_age_seconds",
+        "Seconds the topic's end has been ahead of the group.",
         labels=_KEY_LABELS,
     )
     capped = GaugeMetricFamily(
-        f"{_NAMESPACE}_time_capped",
-        "1 when time_seconds is the configured ceiling.",
+        f"{_NAMESPACE}_lag_age_capped",
+        "1 when lag_age_seconds is a lower bound.",
         labels=_KEY_LABELS,
     )
     for key, result in sorted(business.keys.items()):
         values = _key_label_values(cluster, key)
         if result.raw_backlog is not None:
             lag.add_metric(values, result.raw_backlog)
-        if result.drain_time_seconds is not None:
-            drain_time.add_metric(values, result.drain_time_seconds)
+        if result.lag_age_seconds is not None:
+            lag_age.add_metric(values, result.lag_age_seconds)
             capped.add_metric(values, 1 if result.capped else 0)
     yield lag
-    yield drain_time
+    yield lag_age
     yield capped
 
 
@@ -93,29 +92,31 @@ def _topic_families(business: BusinessSnapshot, cluster: str) -> Iterator[Metric
     lag = GaugeMetricFamily(
         f"{_NAMESPACE}_topic_offset_lag", "Aggregate backlog for the topic.", labels=_TOPIC_LABELS
     )
-    drain_time = GaugeMetricFamily(
-        f"{_NAMESPACE}_topic_time_seconds",
-        "Aggregate drain time for the topic.",
+    lag_age = GaugeMetricFamily(
+        f"{_NAMESPACE}_topic_lag_age_seconds",
+        "Worst partition's lag age for the topic.",
         labels=_TOPIC_LABELS,
     )
     capped = GaugeMetricFamily(
-        f"{_NAMESPACE}_topic_time_capped",
-        "1 when the aggregate time is the configured ceiling.",
+        f"{_NAMESPACE}_topic_lag_age_capped",
+        "1 when topic_lag_age_seconds is a lower bound.",
         labels=_TOPIC_LABELS,
     )
     reset_total = CounterMetricFamily(
-        f"{_NAMESPACE}_offset_reset_total", "Reset/truncation events.", labels=_TOPIC_LABELS
+        f"{_NAMESPACE}_offset_reset_total",
+        "Offset rewinds and offsets past the high watermark.",
+        labels=_TOPIC_LABELS,
     )
     for group_topic, aggregate in sorted(business.topics.items()):
         values = _topic_label_values(cluster, group_topic)
         if aggregate.offset_lag is not None:
             lag.add_metric(values, aggregate.offset_lag)
-        if aggregate.drain_time_seconds is not None:
-            drain_time.add_metric(values, aggregate.drain_time_seconds)
-            capped.add_metric(values, 1 if aggregate.drain_time_capped else 0)
+        if aggregate.lag_age_seconds is not None:
+            lag_age.add_metric(values, aggregate.lag_age_seconds)
+            capped.add_metric(values, 1 if aggregate.lag_age_capped else 0)
         reset_total.add_metric(values, aggregate.reset_total)
     yield lag
-    yield drain_time
+    yield lag_age
     yield capped
     yield reset_total
 
@@ -128,11 +129,6 @@ def _diagnostic_families(
     )
     high_watermark = GaugeMetricFamily(
         f"{_NAMESPACE}_high_watermark", "The topic-partition's high watermark.", labels=_KEY_LABELS
-    )
-    rate = GaugeMetricFamily(
-        f"{_NAMESPACE}_committed_progress_rate",
-        "Committed-offset progress rate in offsets/s.",
-        labels=_KEY_LABELS,
     )
     pair_skew = GaugeMetricFamily(
         f"{_NAMESPACE}_pair_skew_seconds",
@@ -164,8 +160,6 @@ def _diagnostic_families(
         committed_offset.add_metric(values, diag.committed_offset)
         if diag.high_watermark is not None:
             high_watermark.add_metric(values, diag.high_watermark)
-        if diag.rate is not None:
-            rate.add_metric(values, diag.rate)
         offset_age_value = reading.monotonic - diag.offsets_valid_as_of
         offset_age.add_metric(values, offset_age_value)
         valid_as_of_ts.add_metric(values, reading.wall - offset_age_value)
@@ -176,7 +170,6 @@ def _diagnostic_families(
             observed_ts.add_metric(values, observed_wall)
     yield committed_offset
     yield high_watermark
-    yield rate
     yield pair_skew
     yield offset_age
     yield watermark_age
@@ -232,10 +225,10 @@ _HELP = {
     "bootstrap_duration_seconds": "Bootstrap elapsed/duration.",
     "offsets_topic_partitions_bootstrapped": "Partitions past the barrier once.",
     "collection_interval_seconds": "Configured interval.",
-    "progress_window_seconds": "Fixed rate baseline window.",
     "maximum_acceptable_pair_skew_seconds": "Configured max skew.",
     "snapshot_grace_seconds": "Configured grace window.",
-    "max_drain_time_seconds": "Configured drain-time ceiling.",
+    "lag_age_max_history_seconds": "Configured maximum watermark history.",
+    "watermark_history_entries": "Entries held across all watermark histories.",
     "max_pair_skew_seconds": "Observed max skew, valid pairs.",
     "max_committed_offset_age_seconds": "Age of committed-offset view.",
     "max_watermark_age_seconds": "Age of the oldest watermark used.",
@@ -319,10 +312,10 @@ def _simple_values(
         ("bootstrap_duration_seconds", duration),
         ("offsets_topic_partitions_bootstrapped", float(len(barrier.bootstrapped_partitions))),
         ("collection_interval_seconds", settings.collection_interval_seconds),
-        ("progress_window_seconds", PROGRESS_WINDOW_SECONDS),
         ("maximum_acceptable_pair_skew_seconds", settings.max_pair_skew_seconds),
         ("snapshot_grace_seconds", settings.snapshot_grace_seconds),
-        ("max_drain_time_seconds", settings.max_drain_time_seconds),
+        ("lag_age_max_history_seconds", settings.lag_age_max_history_seconds),
+        ("watermark_history_entries", float(cycle.watermark_history_entries)),
         ("max_pair_skew_seconds", cycle.max_pair_skew_seconds),
         ("max_committed_offset_age_seconds", cycle.max_committed_offset_age_seconds),
         ("max_watermark_age_seconds", cycle.max_watermark_age_seconds),

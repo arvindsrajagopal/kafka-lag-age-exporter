@@ -162,7 +162,7 @@ def run_barrier(
                 timed_out.add(partition)
                 barrier_state.collection_errors_total += 1
                 continue
-            state.cut_partition(partition, monotonic())
+            state.cut_partition(partition)
             barrier_state.offsets_valid_as_of[partition] = t_query
             barrier_state.bootstrapped_partitions.add(partition)
             passed.add(partition)

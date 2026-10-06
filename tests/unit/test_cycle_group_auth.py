@@ -15,7 +15,7 @@ from prometheus_client import CollectorRegistry, generate_latest
 from backlog_drain_exporter import cycle, metrics
 from backlog_drain_exporter.barrier import BarrierState
 from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.engine import DrainResult, KeyState, TopicAggregate
+from backlog_drain_exporter.engine import KeyState, LagAgeResult, TopicLagAge
 from backlog_drain_exporter.state import StreamState
 from backlog_drain_exporter.watermarks import WatermarkCollectorState
 
@@ -46,7 +46,9 @@ def _settings() -> Settings:
         allow_pair_skew_below_recommended=False,
         fail_closed=True,
         snapshot_grace_seconds=0,
-        max_drain_time_seconds=2592000,
+        lag_age_fine_history_seconds=3600,
+        lag_age_coarse_step_seconds=900,
+        lag_age_max_history_seconds=43200,
         max_group_partitions=100_000,
         state_gc_cycles=2,
         group_allowlist=(),
@@ -83,7 +85,7 @@ def _bootstrapped_ctx(state: StreamState, applied_position: dict[int, int]) -> c
 
 
 def test_group_auth_error_stays_sticky_and_counts_once() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     ctx = _bootstrapped_ctx(state, {0: 0})
     state.record_group_auth_error()
 
@@ -99,8 +101,8 @@ def test_group_auth_error_stays_sticky_and_counts_once() -> None:
 def _evaluated_result(outcome: cycle.CycleOutcome, completed_at: float) -> cycle.CycleResult:
     """A cycle whose key evaluated cleanly, as a group-auth failure's keys still do."""
     business = cycle.BusinessSnapshot(
-        keys={("g", "t", 0): DrainResult(KeyState.OK, 5, 1.0, False)},
-        topics={("g", "t"): TopicAggregate(5, 1.0, False, reset_total=2)},
+        keys={("g", "t", 0): LagAgeResult(KeyState.OK, 5, 1.0, False)},
+        topics={("g", "t"): TopicLagAge(5, 1.0, False, reset_total=2)},
         diagnostics={("g", "t", 0): object()},  # type: ignore[dict-item]
     )
     return cycle.CycleResult(outcome, business, completed_at, True, ())
@@ -123,11 +125,11 @@ def test_fail_closed_failure_publishes_states_but_no_business_values() -> None:
     rendered = _render(publisher)
     business_series = (
         "offset_lag",
-        "time_seconds",
-        "time_capped",
+        "lag_age_seconds",
+        "lag_age_capped",
         "topic_offset_lag",
-        "topic_time_seconds",
-        "topic_time_capped",
+        "topic_lag_age_seconds",
+        "topic_lag_age_capped",
         "offset_reset_total",
     )
     for series in business_series:  # value lines only; HELP/TYPE headers are always emitted
@@ -151,9 +153,9 @@ def test_grace_mode_failure_still_serves_the_last_good_values() -> None:
 
 def test_group_auth_failure_end_to_end_keeps_states_and_withholds_every_value() -> None:
     """The state series stays present for every key during a complete failure,
-    with the key's normally evaluated state (here `warmup`, backlog 0); fail-closed withholds
+    with the key's normally evaluated state (here `ok`, caught up); fail-closed withholds
     all business values."""
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
     ctx = bootstrapped_ctx(
         FakeBarrierConsumer({0: (0, 5)}), FakeAdminClient({("t", 0): ok_future(5)}), state, {0: 5}
@@ -168,16 +170,16 @@ def test_group_auth_failure_end_to_end_keeps_states_and_withholds_every_value() 
 
     rendered = _render(publisher)
     assert result.outcome is cycle.CycleOutcome.FAILURE
-    assert result.business.keys[("g", "t", 0)] == DrainResult(KeyState.WARMUP, 0, 0.0, False)
+    assert result.business.keys[("g", "t", 0)] == LagAgeResult(KeyState.OK, 0, 0.0, False)
     state_lines = [line for line in rendered.splitlines() if "kafka_backlog_drain_state{" in line]
-    assert len(state_lines) == 1 and 'state="warmup"' in state_lines[0]
+    assert len(state_lines) == 1 and 'state="ok"' in state_lines[0]
     assert "kafka_backlog_drain_offset_lag{" not in rendered
-    assert "kafka_backlog_drain_time_seconds{" not in rendered
+    assert "kafka_backlog_drain_lag_age_seconds{" not in rendered
     assert "kafka_backlog_drain_topic_offset_lag{" not in rendered
 
 
 def test_no_group_auth_error_is_unaffected() -> None:
-    state = StreamState(max_group_partitions=10, collection_interval_seconds=15)
+    state = StreamState(max_group_partitions=10)
     ctx = _bootstrapped_ctx(state, {0: 0})
 
     assert cycle.run_cycle(ctx).outcome is cycle.CycleOutcome.SUCCESS
