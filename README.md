@@ -373,8 +373,8 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 ## Known limitations
 - Committed offset is not records processed: infrequent committers show step-shaped progress.
 - Backlog counts transaction markers and aborted records; a long open transaction holds
-  `read_committed` consumers back, so lag age keeps growing meanwhile, and a group idle just
-  below a final marker it never commits past reads like a stopped group.
+  `read_committed` consumers back, so lag age keeps growing meanwhile; an idle partition whose
+  group stays just below the high watermark (e.g. at a final marker) reads like a stopped group.
 - Partitions a group never committed for are not monitored.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
