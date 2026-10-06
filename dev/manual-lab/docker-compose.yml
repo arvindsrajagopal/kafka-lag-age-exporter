@@ -1,7 +1,7 @@
 # Manual test lab: 3-broker CP 8.3 KRaft cluster with mTLS on every listener and the ACL
 # authorizer on; the exporter (built image); a controllable load generator; Prometheus and
 # Grafana. Run it with ./lab (see README.md). All host ports bind to 127.0.0.1 only.
-name: backlog-lab
+name: lag-age-lab
 
 x-broker: &broker
   image: confluentinc/cp-kafka:8.3.0
@@ -126,7 +126,7 @@ services:
   # reads `orders`, like shard a's `orders-processor`: a split by group can share topics.
   exporter-a:
     <<: &exporter
-      image: backlog-drain-exporter:dev
+      image: kafka-lag-age-exporter:dev
       read_only: true
       depends_on:
         init: {condition: service_completed_successfully}
@@ -156,8 +156,8 @@ services:
         OFFSETS_CATCHUP_TIMEOUT_SECONDS: "1"
         WATERMARK_COLLECTION_DEADLINE_SECONDS: "2.5"
         WATERMARK_REQUEST_TIMEOUT_MS: "1000"
-      MONITORING_GROUP_ID: backlog-drain-exporter-lab-a
-      KAFKA_CLIENT_ID: backlog-drain-exporter-lab-a
+      MONITORING_GROUP_ID: kafka-lag-age-exporter-lab-a
+      KAFKA_CLIENT_ID: kafka-lag-age-exporter-lab-a
       GROUP_ALLOWLIST: orders-processor,payments-service,inventory-sync
 
   exporter-b:
@@ -165,12 +165,12 @@ services:
     ports: ["127.0.0.1:19444:9443", "127.0.0.1:18081:8080"]
     environment:
       <<: *exporter-env
-      MONITORING_GROUP_ID: backlog-drain-exporter-lab-b
-      KAFKA_CLIENT_ID: backlog-drain-exporter-lab-b
+      MONITORING_GROUP_ID: kafka-lag-age-exporter-lab-b
+      KAFKA_CLIENT_ID: kafka-lag-age-exporter-lab-b
       GROUP_ALLOWLIST: clickstream,audit-archiver,analytics
 
   loadgen:
-    image: backlog-drain-exporter:dev
+    image: kafka-lag-age-exporter:dev
     read_only: true
     entrypoint: ["python", "/lab/loadgen.py"]
     healthcheck: {disable: true}  # the image's healthcheck probes the exporter, not this

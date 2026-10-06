@@ -14,7 +14,7 @@ done < /lab/topics.txt
 acl() { kafka-acls --bootstrap-server "$BOOTSTRAP" --command-config "$ADMIN" --add "$@" >/dev/null; }
 acl --allow-principal User:exporter --operation Read --topic __consumer_offsets
 # One prefixed binding covers every shard's MONITORING_GROUP_ID (README "Scaling and tuning").
-acl --allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group backlog-drain-exporter-lab-
+acl --allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group kafka-lag-age-exporter-lab-
 acl --allow-principal User:exporter --operation Describe --topic '*'
 acl --allow-principal User:producer --operation Write --operation Describe --topic '*'
 acl --allow-principal User:consumer --operation Read --operation Describe --topic '*'

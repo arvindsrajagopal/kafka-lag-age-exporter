@@ -1,0 +1,22 @@
+# Example systemd unit. Install at /etc/systemd/system/kafka-lag-age-exporter.service.
+[Unit]
+Description=Kafka Lag Age Exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=exporter
+Group=exporter
+EnvironmentFile=/etc/kafka-lag-age-exporter/exporter.env
+ExecStart=/opt/kafka-lag-age-exporter/venv/bin/kafka-lag-age-exporter
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/opt/kafka-lag-age-exporter /etc/kafka-lag-age-exporter
+
+[Install]
+WantedBy=multi-user.target

@@ -87,7 +87,7 @@ def check_shards(down: str | None) -> None:
     check(not (lists.get("a", set()) & lists.get("b", set())), "allowlists are disjoint")
     check(set().union(*lists.values()) == groups, "allowlists together cover every lab group")
     ready = by_instance("kafka_lag_age_exporter_ready")
-    up = by_instance('up{job="backlog-drain-exporter"}')
+    up = by_instance('up{job="kafka-lag-age-exporter"}')
     for shard, instance in SHARDS.items():
         if shard == down:
             check(up.get(instance) == 0.0, f"shard {shard} is down, as expected")

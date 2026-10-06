@@ -37,7 +37,7 @@ def base_env(cert_files: dict[str, str]) -> dict[str, str]:
 def test_defaults(base_env: dict[str, str]) -> None:
     settings = load_settings(base_env)
     assert settings.cluster_name == "prod-east"
-    assert settings.monitoring_group_id == "backlog-drain-exporter-prod-east"
+    assert settings.monitoring_group_id == "kafka-lag-age-exporter-prod-east"
     assert settings.collection_interval_seconds == 15
     assert settings.offsets_catchup_timeout_seconds == 3
     assert settings.watermark_collection_deadline_seconds == 7.5
@@ -368,8 +368,8 @@ def test_properties_file_malformed_line_is_config_error_without_echoing_line(
 def test_client_id_default_and_suffixes() -> None:
     env = {"KAFKA_BOOTSTRAP_SERVERS": "broker:9092"}
     consumer, admin = build_kafka_client_properties(env, "monitor-group")
-    assert consumer["client.id"] == "backlog-drain-exporter-offsets"
-    assert admin["client.id"] == "backlog-drain-exporter-watermarks"
+    assert consumer["client.id"] == "kafka-lag-age-exporter-offsets"
+    assert admin["client.id"] == "kafka-lag-age-exporter-watermarks"
 
 
 def test_client_id_user_base_is_not_a_config_error() -> None:

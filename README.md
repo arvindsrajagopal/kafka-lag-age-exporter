@@ -1,4 +1,4 @@
-# Backlog Drain Exporter
+# Kafka Lag Age Exporter
 
 A Prometheus exporter that reports, for every Kafka consumer group, how far behind it is in
 records and for how long, per `(consumer_group, topic, partition)`:
@@ -52,7 +52,7 @@ Every path except [Try it locally](#1-try-it-locally) needs these three things.
 | Resource | Operation | Why |
 |---|---|---|
 | Topic `__consumer_offsets` | `Read` | Replays committed offsets |
-| Group `MONITORING_GROUP_ID` (literal; default `backlog-drain-exporter-<CLUSTER_NAME>`) | `Describe` | librdkafka looks up its coordinator; the exporter never commits |
+| Group `MONITORING_GROUP_ID` (literal; default `kafka-lag-age-exporter-<CLUSTER_NAME>`) | `Describe` | librdkafka looks up its coordinator; the exporter never commits |
 | Every monitored application topic (literal, prefixed or `*`) | `Describe` | High-watermark (ListOffsets) and metadata requests |
 
 With RBAC, grant `DeveloperRead` on the same resources (no predefined role grants `Describe`
@@ -66,11 +66,11 @@ on macOS `brew install openssl@3`), one private CA can sign both. `subjectAltNam
 connects to: add yours (e.g. `,DNS:exporter.example.internal,IP:10.0.0.5`) to the one below:
 
 ```bash
-mkdir -m 700 -p ~/backlog-drain-certs && cd ~/backlog-drain-certs
+mkdir -m 700 -p ~/kafka-lag-age-certs && cd ~/kafka-lag-age-certs
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=exporter-test-ca" \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
   -keyout ca.key -out ca.crt
-openssl req -newkey rsa:2048 -nodes -subj "/CN=backlog-drain-exporter" -keyout server.key -out server.csr
+openssl req -newkey rsa:2048 -nodes -subj "/CN=kafka-lag-age-exporter" -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out server.crt \
   -extfile <(printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid,issuer\n")
 openssl req -newkey rsa:2048 -nodes -subj "/CN=prometheus" -keyout client.key -out client.csr
@@ -92,7 +92,7 @@ shards, Prometheus and Grafana with the shipped dashboard. Needs Docker, `make`,
 `openssl`, Python 3.14.
 
 ```bash
-git clone https://github.com/arvindsrajagopal/backlog-drain-exporter.git && cd backlog-drain-exporter
+git clone https://github.com/arvindsrajagopal/kafka-lag-age-exporter.git && cd kafka-lag-age-exporter
 make setup                       # Python environment for the lab's helper scripts
 make lab-up                      # builds the image, waits until both exporters are ready
 open http://127.0.0.1:13000      # Grafana (Linux: xdg-open); dashboard "Kafka consumer backlog and lag age"
@@ -112,7 +112,7 @@ clone of this repository (commands run from its root).
    ```bash
    make scan
    ```
-2. Write the settings to `~/backlog-drain-certs/exporter.env`, outside the clone so the password
+2. Write the settings to `~/kafka-lag-age-certs/exporter.env`, outside the clone so the password
    is never committed (`chmod 600` it; see [Configuration](#configuration)).
    Kafka settings are `KAFKA_` plus the librdkafka property in upper case with `_` for `.`:
    ```bash
@@ -120,14 +120,14 @@ clone of this repository (commands run from its root).
    KAFKA_BOOTSTRAP_SERVERS=broker1:9093,broker2:9093
    KAFKA_SECURITY_PROTOCOL=SASL_SSL
    KAFKA_SASL_MECHANISM=SCRAM-SHA-512
-   KAFKA_SASL_USERNAME=backlog-drain-exporter
+   KAFKA_SASL_USERNAME=kafka-lag-age-exporter
    KAFKA_SASL_PASSWORD=...
-   KAFKA_SSL_CA_LOCATION=/etc/backlog-drain-exporter/kafka-tls/ca.crt
+   KAFKA_SSL_CA_LOCATION=/etc/kafka-lag-age-exporter/kafka-tls/ca.crt
    METRICS_HOST=0.0.0.0
    PROBE_HOST=0.0.0.0
-   METRICS_TLS_CERT_FILE=/etc/backlog-drain-exporter/metrics-tls/server.crt
-   METRICS_TLS_KEY_FILE=/etc/backlog-drain-exporter/metrics-tls/server.key
-   METRICS_CLIENT_CA_FILE=/etc/backlog-drain-exporter/metrics-tls/ca.crt
+   METRICS_TLS_CERT_FILE=/etc/kafka-lag-age-exporter/metrics-tls/server.crt
+   METRICS_TLS_KEY_FILE=/etc/kafka-lag-age-exporter/metrics-tls/server.key
+   METRICS_CLIENT_CA_FILE=/etc/kafka-lag-age-exporter/metrics-tls/ca.crt
    ```
    `0.0.0.0` is the container's own interface; `-p` in step 4 decides what the host exposes.
    `docker inspect` shows these values: to keep the password out of it, put the Kafka settings
@@ -135,29 +135,29 @@ clone of this repository (commands run from its root).
 3. Put only the exporter's three certificate files in their own directory. The container runs as
    uid 10001; on Linux the mount keeps host owners and modes, so give that uid read access:
    ```bash
-   sudo install -d -m 0750 -o root -g 10001 /etc/backlog-drain-exporter/metrics-tls
-   sudo install -m 0640 -o root -g 10001 ~/backlog-drain-certs/{server.crt,server.key,ca.crt} \
-     /etc/backlog-drain-exporter/metrics-tls/
+   sudo install -d -m 0750 -o root -g 10001 /etc/kafka-lag-age-exporter/metrics-tls
+   sudo install -m 0640 -o root -g 10001 ~/kafka-lag-age-certs/{server.crt,server.key,ca.crt} \
+     /etc/kafka-lag-age-exporter/metrics-tls/
    ```
-   Docker Desktop on macOS needs no ownership change: `mkdir -m 700 ~/backlog-drain-exporter-tls`,
+   Docker Desktop on macOS needs no ownership change: `mkdir -m 700 ~/kafka-lag-age-exporter-tls`,
    copy the three files there, and mount that directory in step 4.
 4. Run it, mounting the directory read-only (if Kafka uses TLS, also mount the directory holding
-   its CA, named `ca.crt`: `-v /path/to/kafka-ca-dir:/etc/backlog-drain-exporter/kafka-tls:ro`). Replace
+   its CA, named `ca.crt`: `-v /path/to/kafka-ca-dir:/etc/kafka-lag-age-exporter/kafka-tls:ro`). Replace
    `127.0.0.1` in `-p` with the private address Prometheus scrapes:
    ```bash
-   docker run -d --name backlog-drain-exporter --read-only --env-file ~/backlog-drain-certs/exporter.env \
-     -v /etc/backlog-drain-exporter/metrics-tls:/etc/backlog-drain-exporter/metrics-tls:ro \
-     -p 127.0.0.1:9443:9443 -p 127.0.0.1:8080:8080 backlog-drain-exporter:dev
+   docker run -d --name kafka-lag-age-exporter --read-only --env-file ~/kafka-lag-age-certs/exporter.env \
+     -v /etc/kafka-lag-age-exporter/metrics-tls:/etc/kafka-lag-age-exporter/metrics-tls:ro \
+     -p 127.0.0.1:9443:9443 -p 127.0.0.1:8080:8080 kafka-lag-age-exporter:dev
    ```
 5. Confirm (from the host; the first `ok` may take seconds while it replays). If you changed
    `127.0.0.1` in `-p`, use that address here:
    ```bash
    curl -s http://127.0.0.1:8080/readyz        # ok
-   curl -s --cacert ~/backlog-drain-certs/ca.crt --cert ~/backlog-drain-certs/client.crt \
-     --key ~/backlog-drain-certs/client.key https://localhost:9443/metrics | grep offset_lag
+   curl -s --cacert ~/kafka-lag-age-certs/ca.crt --cert ~/kafka-lag-age-certs/client.crt \
+     --key ~/kafka-lag-age-certs/client.key https://localhost:9443/metrics | grep offset_lag
    ```
 
-Common problems: `docker logs backlog-drain-exporter` (JSON lines) and
+Common problems: `docker logs kafka-lag-age-exporter` (JSON lines) and
 [Troubleshooting](#troubleshooting); for `connectivity`, check advertised listeners resolve
 inside the container.
 
@@ -178,22 +178,22 @@ and a clone of this repository (commands run from its root):
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin exporter
-sudo python3.14 -m venv /opt/backlog-drain-exporter/venv
-sudo /opt/backlog-drain-exporter/venv/bin/pip install .
-sudo install -d -m 0750 -o root -g exporter /etc/backlog-drain-exporter \
-  /etc/backlog-drain-exporter/metrics-tls /etc/backlog-drain-exporter/kafka-tls
-sudo install -m 0640 -o root -g exporter ~/backlog-drain-certs/{server.crt,server.key,ca.crt} \
-  /etc/backlog-drain-exporter/metrics-tls/
-sudo install -m 0640 -o root -g exporter kafka-ca.crt /etc/backlog-drain-exporter/kafka-tls/ca.crt  # if Kafka uses TLS
-sudo install -m 0640 -o root -g exporter ~/backlog-drain-certs/exporter.env /etc/backlog-drain-exporter/
-sudo install -m 0644 deploy/systemd/backlog-drain-exporter.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now backlog-drain-exporter
+sudo python3.14 -m venv /opt/kafka-lag-age-exporter/venv
+sudo /opt/kafka-lag-age-exporter/venv/bin/pip install .
+sudo install -d -m 0750 -o root -g exporter /etc/kafka-lag-age-exporter \
+  /etc/kafka-lag-age-exporter/metrics-tls /etc/kafka-lag-age-exporter/kafka-tls
+sudo install -m 0640 -o root -g exporter ~/kafka-lag-age-certs/{server.crt,server.key,ca.crt} \
+  /etc/kafka-lag-age-exporter/metrics-tls/
+sudo install -m 0640 -o root -g exporter kafka-ca.crt /etc/kafka-lag-age-exporter/kafka-tls/ca.crt  # if Kafka uses TLS
+sudo install -m 0640 -o root -g exporter ~/kafka-lag-age-certs/exporter.env /etc/kafka-lag-age-exporter/
+sudo install -m 0644 deploy/systemd/kafka-lag-age-exporter.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now kafka-lag-age-exporter
 ```
 
 `exporter.env` is the file from [Docker](#2-docker-against-your-cluster) step 2, with
 `METRICS_HOST`/`PROBE_HOST` set to the host's private address. Confirm with
-`systemctl status backlog-drain-exporter` and the two `curl` commands from Docker step 5, using
-that address. Logs: `journalctl -u backlog-drain-exporter`. The unit's hardening and the file
+`systemctl status kafka-lag-age-exporter` and the two `curl` commands from Docker step 5, using
+that address. Logs: `journalctl -u kafka-lag-age-exporter`. The unit's hardening and the file
 layout: [`deploy/systemd/README.md`](deploy/systemd/README.md).
 
 ## 5. macOS direct install
@@ -202,13 +202,13 @@ clone of this repository (commands run from its root).
 
 ```bash
 python3.14 -m venv .venv && .venv/bin/pip install .
-set -a && source ~/backlog-drain-certs/exporter.env && set +a
+set -a && source ~/kafka-lag-age-certs/exporter.env && set +a
 .venv/bin/kafka-lag-age-exporter
 ```
 
 Use the `exporter.env` from [Docker](#2-docker-against-your-cluster) step 2 with
 `METRICS_HOST=127.0.0.1`, `PROBE_HOST=127.0.0.1`, and the certificate paths pointing at
-`~/backlog-drain-certs`. `source` runs the file through the shell: single-quote values that
+`~/kafka-lag-age-certs`. `source` runs the file through the shell: single-quote values that
 contain `$` or spaces. Confirm with the two `curl` commands from Docker step 5. Stop it with
 `pkill -TERM -f bin/kafka-lag-age-exporter`: SIGTERM shuts down cleanly with exit code 0.
 
@@ -237,7 +237,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | Setting | Default | Rule |
 |---|---|---|
 | `CLUSTER_NAME` | required | Value of the `cluster` label |
-| `MONITORING_GROUP_ID` | `backlog-drain-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
+| `MONITORING_GROUP_ID` | `kafka-lag-age-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
 | `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default |
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
 | `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
@@ -261,7 +261,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 
 **Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
 (`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name
-a `key=value` file (variables win). `client.id` defaults to `backlog-drain-exporter`, suffixed
+a `key=value` file (variables win). `client.id` defaults to `kafka-lag-age-exporter`, suffixed
 `-offsets`/`-watermarks`; give each shard its own. GSSAPI (Kerberos) is rejected. Setting a property the exporter controls is a config error (exit 2): `group.id` (use
 `MONITORING_GROUP_ID`), `enable.auto.commit` / `auto.commit.enable`, `enable.auto.offset.store`,
 `isolation.level`, `auto.offset.reset`, `enable.partition.eof`. Any property whose name contains
@@ -271,7 +271,7 @@ from every log and error.
 ## Prometheus and probes
 ```yaml
 scrape_configs:
-  - job_name: backlog-drain-exporter
+  - job_name: kafka-lag-age-exporter
     scheme: https
     tls_config:
       cert_file: /path/to/client.crt
@@ -341,7 +341,7 @@ unique topic-partition count usually binds first (ten groups reading one 100-par
 100). Past a limit, shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
 (`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
 each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
-`backlog-drain-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
+`kafka-lag-age-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
 health alerts by `instance`. Each shard still
 reads all of `__consumer_offsets`: a filter is not an access boundary.
 

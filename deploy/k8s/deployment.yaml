@@ -3,22 +3,22 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: backlog-drain-exporter
+  name: kafka-lag-age-exporter
   labels:
-    app.kubernetes.io/name: backlog-drain-exporter
+    app.kubernetes.io/name: kafka-lag-age-exporter
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: backlog-drain-exporter
+      app.kubernetes.io/name: kafka-lag-age-exporter
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: backlog-drain-exporter
+        app.kubernetes.io/name: kafka-lag-age-exporter
     spec:
-      serviceAccountName: backlog-drain-exporter
+      serviceAccountName: kafka-lag-age-exporter
       # Kubernetes otherwise injects <SERVICE>_PORT-style variables for every Service in the
       # namespace; a Service named "kafka" would inject KAFKA_*, which the exporter passes to
       # librdkafka as (invalid) client properties.
@@ -28,9 +28,9 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
       containers:
-        - name: backlog-drain-exporter
+        - name: kafka-lag-age-exporter
           # Your registry's copy of the image you built, pinned by digest (deploy/k8s/README.md).
-          image: REGISTRY/backlog-drain-exporter@sha256:DIGEST
+          image: REGISTRY/kafka-lag-age-exporter@sha256:DIGEST
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -55,9 +55,9 @@ spec:
                   fieldPath: status.podIP
           envFrom:
             - configMapRef:
-                name: backlog-drain-exporter-config
+                name: kafka-lag-age-exporter-config
             - secretRef:  # SASL settings as KAFKA_* variables; omit for plaintext clusters
-                name: backlog-drain-exporter-kafka-secret
+                name: kafka-lag-age-exporter-kafka-secret
                 optional: true
           # Measured peak about 370 MB at the tested limits (README "Scaling and tuning"); raise with scale.
           resources:
@@ -68,10 +68,10 @@ spec:
               memory: 768Mi
           volumeMounts:
             - name: metrics-tls
-              mountPath: /etc/backlog-drain-exporter/metrics-tls
+              mountPath: /etc/kafka-lag-age-exporter/metrics-tls
               readOnly: true
             - name: kafka-tls
-              mountPath: /etc/backlog-drain-exporter/kafka-tls
+              mountPath: /etc/kafka-lag-age-exporter/kafka-tls
               readOnly: true
           livenessProbe:
             httpGet:
@@ -89,8 +89,8 @@ spec:
       volumes:
         - name: metrics-tls
           secret:
-            secretName: backlog-drain-exporter-metrics-tls
+            secretName: kafka-lag-age-exporter-metrics-tls
         - name: kafka-tls  # Kafka CA/client certificates; optional for plaintext clusters
           secret:
-            secretName: backlog-drain-exporter-kafka-tls
+            secretName: kafka-lag-age-exporter-kafka-tls
             optional: true

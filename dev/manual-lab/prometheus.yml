@@ -3,7 +3,7 @@ global:
   evaluation_interval: 5s
 
 scrape_configs:
-  - job_name: backlog-drain-exporter
+  - job_name: kafka-lag-age-exporter
     scheme: https
     tls_config:
       ca_file: /certs/ca.pem

@@ -7,7 +7,7 @@ annotation (tag `lab`).
 
 The exporter runs sharded, as the README's "Scaling and tuning" section describes: `exporter-a` and
 `exporter-b` share `CLUSTER_NAME=lab`, have disjoint `GROUP_ALLOWLIST`s and their own
-`MONITORING_GROUP_ID` and `client.id` (one prefixed ACL, `backlog-drain-exporter-lab-`, covers
+`MONITORING_GROUP_ID` and `client.id` (one prefixed ACL, `kafka-lag-age-exporter-lab-`, covers
 both groups). `analytics` (shard b) reads `orders`, like shard a's `orders-processor`.
 
 | Shard | Groups | Group-partitions |

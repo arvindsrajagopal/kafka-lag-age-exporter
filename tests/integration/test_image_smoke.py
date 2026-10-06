@@ -19,7 +19,7 @@ from conftest import bootstrap, commit_offset, produce_records
 pytestmark = pytest.mark.integration
 
 _ROOT = Path(__file__).resolve().parents[2]
-_IMAGE = "backlog-drain-exporter:dev"
+_IMAGE = "kafka-lag-age-exporter:dev"
 _MAKE_TIMEOUT_SECONDS = 300.0
 _DOCKER_TIMEOUT_SECONDS = 30.0
 _READY_TIMEOUT_SECONDS = 30.0
@@ -115,7 +115,7 @@ def _assert_image_metadata(inspect: dict[str, Any]) -> None:
     )
     env_vars = dict(item.split("=", 1) for item in inspect["Config"]["Env"])
     revision = labels["org.opencontainers.image.revision"]
-    assert env_vars.get("BACKLOG_DRAIN_EXPORTER_REVISION") == revision
+    assert env_vars.get("LAG_AGE_EXPORTER_REVISION") == revision
 
 
 def test_image_runs_non_root_read_only_and_becomes_ready(tmp_path: Path, topic: str) -> None:
@@ -131,13 +131,13 @@ def test_image_runs_non_root_read_only_and_becomes_ready(tmp_path: Path, topic: 
 
     port = bootstrap().rsplit(":", 1)[1]
     broker_id = _broker_container_id(port)
-    name = f"backlog-drain-exporter-smoke-{uuid.uuid4().hex[:8]}"
+    name = f"kafka-lag-age-exporter-smoke-{uuid.uuid4().hex[:8]}"
 
     _assert_image_metadata(json.loads(_docker("inspect", _IMAGE).stdout)[0])
 
     env = {
         "CLUSTER_NAME": name,
-        "MONITORING_GROUP_ID": f"backlog-drain-exporter-smoke-{uuid.uuid4().hex[:8]}",
+        "MONITORING_GROUP_ID": f"kafka-lag-age-exporter-smoke-{uuid.uuid4().hex[:8]}",
         "KAFKA_BOOTSTRAP_SERVERS": bootstrap(),
         "COLLECTION_INTERVAL_SECONDS": "6",
         "OFFSETS_CATCHUP_TIMEOUT_SECONDS": "2",

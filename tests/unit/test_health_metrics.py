@@ -12,7 +12,7 @@ from kafka_lag_age_exporter import metrics as metrics_module
 from kafka_lag_age_exporter.__main__ import ExporterHealth
 from kafka_lag_age_exporter.barrier import BarrierState, bootstrap_progress_ratio
 from kafka_lag_age_exporter.clock import ClockReading
-from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.config import Settings, build_kafka_client_properties
 from kafka_lag_age_exporter.cycle import (
     BusinessSnapshot,
     CycleContext,
@@ -108,7 +108,7 @@ def _fixed_reading(monotonic: float, wall: float, monkeypatch: pytest.MonkeyPatc
 
 
 def test_up_and_build_info(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("BACKLOG_DRAIN_EXPORTER_REVISION", raising=False)  # direct install
+    monkeypatch.delenv("LAG_AGE_EXPORTER_REVISION", raising=False)  # direct install
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
     assert "kafka_lag_age_exporter_up 1.0" in output
@@ -122,17 +122,29 @@ def test_up_and_build_info(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_build_info_commit_comes_from_the_image_build(monkeypatch: pytest.MonkeyPatch) -> None:
     """The image build stamps the git revision; the exporter never runs git itself."""
-    monkeypatch.setenv("BACKLOG_DRAIN_EXPORTER_REVISION", "abc1234def56")
+    monkeypatch.setenv("LAG_AGE_EXPORTER_REVISION", "abc1234def56")
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
     assert 'commit="abc1234def56"' in output
+
+
+def test_the_image_revision_is_never_passed_to_the_kafka_clients() -> None:
+    """The image sets the revision in every container; a `KAFKA_` name would be read as a client
+    property, which librdkafka rejects at start-up."""
+    env = {
+        "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
+        metrics_module._REVISION_ENV: "abc1234def56",
+    }
+    consumer, admin = build_kafka_client_properties(env, "monitor-group")
+
+    assert "abc1234def56" not in {**consumer, **admin}.values()
 
 
 @pytest.mark.parametrize("value", ["abc;rm -rf x", "release/1.0", "a" * 65, 'x"y'])
 def test_build_info_commit_is_empty_for_a_value_that_is_not_a_plain_revision(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    monkeypatch.setenv("BACKLOG_DRAIN_EXPORTER_REVISION", value)
+    monkeypatch.setenv("LAG_AGE_EXPORTER_REVISION", value)
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
     assert 'commit=""' in output

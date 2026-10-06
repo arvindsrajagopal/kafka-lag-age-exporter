@@ -39,10 +39,10 @@
   ],
   "uid": "kafka-lag-age",
   "title": "Kafka consumer backlog and lag age",
-  "description": "Lag age, backlog and exporter health from backlog-drain-exporter.",
+  "description": "Lag age, backlog and exporter health from kafka-lag-age-exporter.",
   "tags": [
     "kafka",
-    "backlog-drain"
+    "lag-age"
   ],
   "timezone": "browser",
   "schemaVersion": 39,

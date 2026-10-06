@@ -28,7 +28,7 @@ from kafka_lag_age_exporter.cycle import (
 )
 
 _NAMESPACE = "kafka_lag_age"
-_REVISION_ENV = "BACKLOG_DRAIN_EXPORTER_REVISION"  # set by the image build
+_REVISION_ENV = "LAG_AGE_EXPORTER_REVISION"  # set by the image build
 # The same shape `make image` accepts; anything else from the environment is not a revision.
 _REVISION_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _KEY_LABELS = ["cluster", "consumer_group", "topic", "partition"]

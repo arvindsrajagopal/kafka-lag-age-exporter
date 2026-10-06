@@ -15,7 +15,7 @@ services:
 
         openssl genrsa -out "$$DIR/ca-key.pem" 2048
         openssl req -x509 -new -key "$$DIR/ca-key.pem" -days 3 -out "$$DIR/ca-cert.pem" \
-          -subj "/CN=backlog-drain-exporter-test-ca"
+          -subj "/CN=kafka-lag-age-exporter-test-ca"
 
         openssl genrsa -out "$$DIR/server-key.pem" 2048
         openssl req -new -key "$$DIR/server-key.pem" -out "$$DIR/server-req.pem" \
@@ -27,7 +27,7 @@ services:
 
         openssl genrsa -out "$$DIR/client-key.pem" 2048
         openssl req -new -key "$$DIR/client-key.pem" -out "$$DIR/client-req.pem" \
-          -subj "/CN=backlog-drain-exporter-test-client"
+          -subj "/CN=kafka-lag-age-exporter-test-client"
         openssl x509 -req -in "$$DIR/client-req.pem" -CA "$$DIR/ca-cert.pem" \
           -CAkey "$$DIR/ca-key.pem" -CAcreateserial -days 3 -out "$$DIR/client-cert.pem"
 

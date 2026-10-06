@@ -51,7 +51,7 @@ acl_args() {
   case "$1" in
     exporter-offsets) echo "--allow-principal User:exporter --operation Read --topic __consumer_offsets" ;;
     # One prefixed binding for every shard's MONITORING_GROUP_ID (README "Scaling and tuning").
-    exporter-group)   echo "--allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group backlog-drain-exporter-lab-" ;;
+    exporter-group)   echo "--allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group kafka-lag-age-exporter-lab-" ;;
     exporter-topics)  echo "--allow-principal User:exporter --operation Describe --topic *" ;;
     *) die "unknown ACL '$1' (exporter-offsets | exporter-group | exporter-topics)" ;;
   esac

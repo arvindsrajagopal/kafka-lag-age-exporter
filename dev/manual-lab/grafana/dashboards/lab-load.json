@@ -2,7 +2,7 @@
   "uid": "lag-age-lab-load",
   "title": "Lab load (manual lab only)",
   "tags": [
-    "backlog-drain",
+    "lag-age",
     "lab"
   ],
   "timezone": "browser",

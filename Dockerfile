@@ -35,11 +35,11 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 # `make image` passes both; a plain `docker build` leaves the revision empty.
 ARG VERSION=0.0.0
 ARG REVISION=
-LABEL org.opencontainers.image.title="backlog-drain-exporter" \
+LABEL org.opencontainers.image.title="kafka-lag-age-exporter" \
       org.opencontainers.image.description="Prometheus exporter for Kafka consumer-group backlog and lag age" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
-ENV BACKLOG_DRAIN_EXPORTER_REVISION="${REVISION}"
+ENV LAG_AGE_EXPORTER_REVISION="${REVISION}"
 
 WORKDIR /app
 USER exporter

@@ -34,7 +34,7 @@ def test_create_consumer_passes_properties_to_the_client(monkeypatch: pytest.Mon
     monkeypatch.setattr(offsets_stream, "Consumer", _RecordingConsumer)
     properties = {
         "bootstrap.servers": "broker:9092",
-        "group.id": "backlog-drain-exporter-offsets",
+        "group.id": "kafka-lag-age-exporter-offsets",
         "enable.auto.commit": "false",
     }
 

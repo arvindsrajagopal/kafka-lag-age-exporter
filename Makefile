@@ -115,10 +115,10 @@ IMAGE_PLATFORM ?=
 export IMAGE_PLATFORM
 
 image: ## Build the container image (:dev, plus an immutable :<version>-<git revision> from a clean commit)
-	@version="$(IMAGE_VERSION)"; revision="$(IMAGE_REVISION)"; tags="-t backlog-drain-exporter:dev"; \
+	@version="$(IMAGE_VERSION)"; revision="$(IMAGE_REVISION)"; tags="-t kafka-lag-age-exporter:dev"; \
 	case "$$version:$$revision" in \
 	  :*|*:|*-dirty) echo "image: version '$$version' / revision '$$revision' is not a clean commit; no immutable tag" ;; \
-	  *) tags="$$tags -t backlog-drain-exporter:$$version-$$revision" ;; \
+	  *) tags="$$tags -t kafka-lag-age-exporter:$$version-$$revision" ;; \
 	esac; \
 	docker build $${IMAGE_PLATFORM:+--platform "$$IMAGE_PLATFORM"} \
 	  --build-arg VERSION="$${version:-0.0.0}" --build-arg REVISION="$$revision" $$tags .
@@ -130,11 +130,11 @@ audit: setup ## Check the pinned runtime dependencies for known CVEs (pip-audit;
 
 scan: image ## Scan the built image for known CVEs (Trivy; fails on fixable HIGH/CRITICAL; needs internet)
 	@mkdir -p build
-	docker save backlog-drain-exporter:dev -o build/image.tar
+	docker save kafka-lag-age-exporter:dev -o build/image.tar
 	docker run --rm $(TRIVY_IMAGE) --version | head -n 1
-	docker run --rm -v "$(CURDIR)/build:/scan:ro" -v backlog-drain-trivy-cache:/root/.cache/trivy \
+	docker run --rm -v "$(CURDIR)/build:/scan:ro" -v kafka-lag-age-trivy-cache:/root/.cache/trivy \
 	  $(TRIVY_IMAGE) image --input /scan/image.tar --scanners vuln --quiet
-	docker run --rm -v "$(CURDIR)/build:/scan:ro" -v backlog-drain-trivy-cache:/root/.cache/trivy \
+	docker run --rm -v "$(CURDIR)/build:/scan:ro" -v kafka-lag-age-trivy-cache:/root/.cache/trivy \
 	  $(TRIVY_IMAGE) image --input /scan/image.tar --scanners vuln --quiet --skip-db-update \
 	  --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
 
