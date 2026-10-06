@@ -23,16 +23,16 @@ every timeout: [`docs/design.md`](docs/design.md).
 [Development](#6-development) · [Configuration](#configuration) ·
 [Prometheus and probes](#prometheus-and-probes) · [Metrics](#metrics) ·
 [Scaling](#scaling-and-tuning) · [Troubleshooting](#troubleshooting) ·
-[Limitations](#known-limitations)
+[Limitations](#known-limitations) · [Upgrading](#upgrading-from-100-names-only)
 
 ## Support and affiliation
 An independent, personal open-source project: not affiliated with, endorsed by, or supported by
-Confluent, Inc. or the Apache Software Foundation. Support is best effort through GitHub
-issues, with no SLA; report security issues privately as described in `SECURITY.md`. Test it
-in your environment, build and scan your own image (`make audit`, `make scan`), and keep it up
-to date. Problems with your Kafka cluster or the client library go to their usual channels.
-Confluent, Confluent Platform, Apache Kafka, and Kafka are trademarks of their respective
-owners, used here only to describe compatibility.
+Confluent, Inc. or the Apache Software Foundation. Support is best effort through GitHub issues,
+with no SLA; report security issues privately as described in `SECURITY.md`. Test it in your
+environment, build and scan your own image (`make audit`, `make scan`), and keep it up to date.
+Problems with your Kafka cluster or the client library go to their usual channels. Confluent,
+Confluent Platform, Apache Kafka, and Kafka are trademarks of their respective owners, used here
+only to describe compatibility.
 
 ## Requirements
 | Item | Supported |
@@ -220,15 +220,11 @@ every target.
 |---|---|
 | `make setup` | Creates `.venv` with the pinned dependencies |
 | `make verify` | Lint, `mypy --strict`, unit tests; run before every commit |
-| `make up PROFILE=cp83` / `make down PROFILE=cp83` | Local single-broker cluster at `localhost:19092` (`cp80` :19094, `cp79` :19093) |
-| `make itest PROFILE=cp83` | Integration tests against that cluster |
-| `make itest-all` | Integration tests on every CP version (starts and stops each) |
+| `make up PROFILE=cp83`, `make itest PROFILE=cp83`, `make down PROFILE=cp83`; `make itest-all` | Local single-broker cluster at `localhost:19092` (`cp80` :19094, `cp79` :19093) and its integration tests; `itest-all` runs every CP version (starts and stops each) |
 | `make env-up ENV=tls`, `make itest-env ENV=tls`, `make env-down ENV=tls` | Suites for `tls`, `sasl`, `authorizer` (and `bench3`, the scale bench) |
 | `make image`, `make scan`, `make audit` | Image build (`:dev`, plus `:<version>-<git revision>` from a clean commit, stamped into `build_info`) and known-CVE checks (need internet) |
 | `make lab-up` / `make lab-down` | The demo lab from [Try it locally](#1-try-it-locally) |
-
-The dashboard is generated: change `deploy/grafana/gen_dashboard.py`, then run it; a unit test
-fails if the committed JSON differs.
+| `.venv/bin/python deploy/grafana/gen_dashboard.py` | Regenerates the dashboard after a change to it; a unit test fails if the committed JSON differs |
 
 ## Configuration
 Environment variables; times in seconds unless named otherwise. An invalid value stops the
@@ -254,10 +250,9 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `LAG_AGE_COARSE_STEP_SECONDS` | `900` | Spacing of older history, interval – fine history; lag ages older than the fine history read up to one step high |
 | `LAG_AGE_MAX_HISTORY_SECONDS` | `43200` (12 h) | Fine history – 7 days; older lag ages read "at least" this. The three together may keep at most 2000 entries per topic-partition |
 | `MAX_GROUP_PARTITIONS` | `50000` | Keys per instance; new keys beyond it are rejected, never evicting |
-| `STATE_GC_CYCLES` | `20` | ≥ 2 |
+| `STATE_GC_CYCLES` / `LOG_LEVEL` | `20` / `INFO` | `STATE_GC_CYCLES` ≥ 2 |
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
 | `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, ages) |
-| `LOG_LEVEL` | `INFO` | |
 
 **Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
 (`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name
@@ -369,8 +364,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
-| Small "at least" lag ages after a restart | Expected: the history restarted; they grow until it reaches back to when the group fell behind |
-| Lag age marked "(at least)", dashed (`kafka_lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
+| Lag age marked "(at least)", dashed (`kafka_lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher. After a restart they grow until it reaches back to when the group fell behind |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
 | Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
 | High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |
@@ -379,9 +373,8 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 ## Known limitations
 - Committed offset is not records processed: infrequent committers show step-shaped progress.
 - Backlog counts transaction markers and aborted records; a long open transaction holds
-  `read_committed` consumers back, so lag age keeps growing meanwhile.
-- An idle partition whose group stays just below the high watermark (for example at a final
-  transaction marker it never commits past) shows a lag age that grows like a stopped group's.
+  `read_committed` consumers back, so lag age keeps growing meanwhile, and a group idle just
+  below a final marker it never commits past reads like a stopped group.
 - Partitions a group never committed for are not monitored.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
@@ -393,6 +386,14 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`
   (measured at 50,000): shard.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
+
+## Upgrading from 1.0.0 (names only)
+| 1.0.0 (Backlog Drain Exporter) | 2.0.0 (Kafka Lag Age Exporter) |
+|---|---|
+| Metrics `kafka_backlog_drain_*` | `kafka_lag_age_*`; series that repeated `lag_age_` drop it: `kafka_lag_age_seconds`, `_capped`, `_topic_seconds`, `_topic_capped`, `kafka_lag_age_exporter_max_history_seconds`. Update dashboards, alerts and recording rules |
+| Default `MONITORING_GROUP_ID` `backlog-drain-exporter-<CLUSTER_NAME>`, `client.id` `backlog-drain-exporter` | `kafka-lag-age-exporter-<CLUSTER_NAME>`, `kafka-lag-age-exporter`: grant `Describe` on the new group before upgrading, or set `MONITORING_GROUP_ID` (and `KAFKA_CLIENT_ID`, if quotas use it) to the old value |
+| Image, package, command, systemd unit and paths (`/opt/…`, `/etc/…`) `backlog-drain-exporter`; dashboard `backlog-drain.json`, uid `kafka-backlog-drain`, tag `backlog-drain` | `kafka-lag-age-exporter`; `lag-age.json`, uid `kafka-lag-age`, tag `lag-age` (re-import it; saved links change) |
+| Kubernetes resources and Secrets `backlog-drain-exporter*`, ServiceMonitor `serverName` `backlog-drain-exporter` | `kafka-lag-age-exporter*`: recreate the Secrets, and reissue the server certificate with DNS SAN `kafka-lag-age-exporter` ([deploy/k8s](deploy/k8s/README.md)), or scrapes fail TLS |
 
 ## License
 Copyright 2026 Arvind Rajagopal. Licensed under the Apache License, Version 2.0; see `LICENSE`.

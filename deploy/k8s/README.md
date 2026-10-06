@@ -23,8 +23,8 @@ can pull from.
 make image                                # this machine's CPU architecture
 make image IMAGE_PLATFORM=linux/amd64     # e.g. from an Apple Silicon Mac for amd64 nodes
 make scan IMAGE_PLATFORM=linux/amd64      # optional CVE check; rebuilds :dev, so pass the same platform
-docker tag kafka-lag-age-exporter:dev REGISTRY/kafka-lag-age-exporter:1.0.0
-docker push REGISTRY/kafka-lag-age-exporter:1.0.0     # prints the digest (sha256:...)
+docker tag kafka-lag-age-exporter:dev REGISTRY/kafka-lag-age-exporter:2.0.0
+docker push REGISTRY/kafka-lag-age-exporter:2.0.0     # prints the digest (sha256:...)
 ```
 
 In `deploy/k8s/deployment.yaml`, set `image: REGISTRY/kafka-lag-age-exporter@sha256:<digest>`.
