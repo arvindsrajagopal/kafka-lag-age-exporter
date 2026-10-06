@@ -225,6 +225,26 @@ def test_a_tuned_dashboard_follows_the_collection_interval() -> None:
     assert _committed_text() == _generator().render()  # printing never touched the file
 
 
+def test_the_lab_loads_the_dashboard_tuned_to_its_own_interval() -> None:
+    """The lab's copy is the generator's output for the interval its exporters run."""
+    lab = _ROOT / "dev" / "manual-lab"
+    compose = (lab / "docker-compose.yml").read_text(encoding="utf-8")
+    (interval,) = re.findall(r'COLLECTION_INTERVAL_SECONDS: "(\d+)"', compose)
+    tuned = subprocess.run(  # noqa: S603 - this repo's own generator
+        [sys.executable, str(_GRAFANA / "gen_dashboard.py"), "--interval", interval],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert "./grafana/backlog-drain-lab.json:/var/lib/grafana/shipped/" in compose
+    copy = (lab / "grafana" / "backlog-drain-lab.json").read_text(encoding="utf-8")
+    assert copy == tuned.stdout, (
+        "regenerate: .venv/bin/python deploy/grafana/gen_dashboard.py --interval "
+        f"{interval} > dev/manual-lab/grafana/backlog-drain-lab.json"
+    )
+
+
 def test_a_tuned_dashboard_rejects_an_interval_the_exporter_would_reject() -> None:
     for interval in ("0", "4", "61", "nan"):
         run = subprocess.run(  # noqa: S603 - this repo's own generator
@@ -289,7 +309,7 @@ def test_operator_guide_describes_the_dashboard_as_built() -> None:
     guide = " ".join((_GRAFANA / "README.md").read_text(encoding="utf-8").split())
 
     for phrase in (
-        "| under 1 minute |",
+        "| under 1 minute (four intervals) |",
         "(at least)",
         "--interval",
         "are drawn dashed on charts",

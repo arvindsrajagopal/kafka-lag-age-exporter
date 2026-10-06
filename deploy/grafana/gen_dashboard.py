@@ -193,7 +193,7 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 
 | Type | Meaning | What to do |
 |---|---|---|
-| offset_stream | Fell behind reading consumer positions (\\_\\_consumer_offsets), or a record could not be decoded | A few right after a restart or broker failover: ignore. Persistent: check exporter CPU and network, or raise OFFSETS_CATCHUP_TIMEOUT_SECONDS; see the untrusted-partitions table |
+| offset_stream | Fell behind reading consumer positions (\\_\\_consumer_offsets) | A few right after a restart or broker failover: ignore. Persistent: check exporter CPU and network, or raise OFFSETS_CATCHUP_TIMEOUT_SECONDS; see the untrusted-partitions table |
 | watermark | Could not read topic end offsets in time | Check broker health; at large scale shard the instance (Scaling and tuning in the README), or raise WATERMARK_COLLECTION_DEADLINE_SECONDS or COLLECTION_INTERVAL_SECONDS |
 | connectivity | Cannot reach Kafka, or a request timed out | Check network, brokers, KAFKA_BOOTSTRAP_SERVERS. Occasional bursts on a large instance are timed-out watermark batches: see Scaling and tuning in the README |
 | auth | TLS, SASL or permission failure | Check certificates or credentials and the exporter's required ACLs |

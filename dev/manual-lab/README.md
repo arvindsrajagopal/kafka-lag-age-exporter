@@ -38,10 +38,12 @@ dev/manual-lab/lab down    # or: make lab-down (deletes cluster data; keeps cert
 
 ## Dashboards
 
-- **Home: "Kafka consumer backlog and lag age"** is `deploy/grafana/backlog-drain.json`, the
-  dashboard users import, mounted read-only (layout: `deploy/grafana/README.md`). Leave
-  Exporter on "All" to see both shards; values are raw and closely match `./lab describe <group>`.
-  Change it in `deploy/grafana/gen_dashboard.py`, never in the lab.
+- **Home: "Kafka consumer backlog and lag age"** is the dashboard users import, tuned to the
+  lab's 5 s interval (healthy under 20 s) as `grafana/backlog-drain-lab.json`, mounted read-only
+  (layout: `deploy/grafana/README.md`). Leave Exporter on "All" to see both shards; values are raw
+  and closely match `./lab describe <group>`. Change it in `deploy/grafana/gen_dashboard.py`,
+  never in the lab, then regenerate both copies: run the generator, and again with
+  `--interval 5 > dev/manual-lab/grafana/backlog-drain-lab.json`.
 - **"Lab load"** (lab only, from `dev/manual-lab/gen_dashboard.py`): the generator's produce and consume rates.
 
 Both show every `./lab` action as a marker.
@@ -50,7 +52,7 @@ Both show every `./lab` action as a marker.
 
 | Command | Checks |
 |---|---|
-| `./lab verify` | both shards ready; each reports exactly its allowlisted groups; no series from both; all 90 group-partitions covered; the Exporter dropdown lists both; every shipped-dashboard query runs, and those that must have data do; Grafana serves the shipped dashboard unmodified as home |
+| `./lab verify` | both shards ready; each reports exactly its allowlisted groups; no series from both; all 90 group-partitions covered; the Exporter dropdown lists both; every shipped-dashboard query runs, and those that must have data do; Grafana serves the tuned copy unmodified as home |
 | `./lab verify shard-down` | stops shard b, checks the dashboard's Exporter panel reads Not ready and shard a still reports its groups, then restarts b and re-runs `verify` |
 
 ## Data set
@@ -68,7 +70,7 @@ Principals come from the certificate CN: `exporter` (only the ACLs in the README
 | `./lab producer rate orders 1000` | lag rises on `orders` for groups slower than 1000/s |
 | `./lab producer stop all` | lag stops growing; lag ages fall to 0 as groups catch up |
 | `./lab consumer rate payments-service 50` | backlog builds and lag age climbs while the group falls further behind |
-| `./lab consumer pause orders-processor` | lag age grows by about 5 s every cycle (the lab collects every 5 s): yellow after a minute, red after an hour; state stays `ok` |
+| `./lab consumer pause orders-processor` | lag age grows by about 5 s every cycle (the lab collects every 5 s): yellow after 20 s, red after an hour; state stays `ok` |
 | `./lab consumer commits off inventory-sync` | same as paused: the committed offset stops moving, so lag age grows |
 | `./lab consumer reset clickstream earliest` | lag jumps to the full topic size, lag age reads "at least" the exporter's history age, `offset_reset_total` +1 per rewound partition |
 | `./lab producer burst clicks 200000` | lag spike, then drains |

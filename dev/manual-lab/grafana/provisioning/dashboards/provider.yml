@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: shipped  # deploy/grafana/backlog-drain.json, exactly as users import it
+  - name: shipped  # the shipped dashboard tuned to the lab's 5 s interval (backlog-drain-lab.json)
     folder: ""
     type: file
     allowUiUpdates: false

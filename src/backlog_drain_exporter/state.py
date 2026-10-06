@@ -21,8 +21,8 @@ class HistoryLimits:
 class WatermarkHistory:
     """One topic-partition's `(high_watermark, seen_at)` entries plus `started_at`.
 
-    `seen_at` is the last observation at that watermark, so an idle partition holds one entry
-    whose time keeps moving forward. Two parallel arrays keep memory compact.
+    `seen_at` is the last observation at that watermark, so an idle partition adds no entry: its
+    newest entry's time keeps moving forward. Two parallel arrays keep memory compact.
     """
 
     __slots__ = ("_thinned", "seen", "started_at", "watermarks")

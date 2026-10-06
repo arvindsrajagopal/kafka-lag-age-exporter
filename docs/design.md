@@ -15,9 +15,9 @@ written (its *high watermark*), and publishes two numbers per group and partitio
 **Example.** The exporter saw the high watermark at 1,000 (10:00:00), 1,100 (10:00:15), 1,200
 (10:00:30) and 1,300 (10:00:45). A group committed at 1,050 has backlog 250. Record 1,050 did not
 exist yet at 10:00:00, the newest sighting at or below 1,050, so lag age is 10:00:45 − 10:00:00 =
-45 s. That errs high, never low, by up to one cycle (longer after failed cycles). A stopped
-group's lag age simply keeps growing; a caught-up one reads 0. When the exporter cannot trust a
-number, it leaves it out rather than guess.
+45 s. It errs high, never low, by up to the gap between two watermark answers (about one
+interval; longer after failed cycles). A stopped group's lag age keeps growing; one at the end
+reads 0, a healthy one on a busy partition about one interval. Untrusted numbers are left out.
 
 **Terms used below.** A *key* is one consumer group on one topic partition. A partition's *high
 watermark* is the offset one past its last written record. The *barrier* is the check, at the
@@ -68,8 +68,8 @@ sequenceDiagram
 | Step | What happens | Time limit (default) | If the limit is hit |
 |---|---|---|---|
 | 1. Catch up (the barrier) | Two batched `list_offsets()` calls find where each `__consumer_offsets` partition starts and ends; the scheduler waits until every commit up to that end is stored, then takes each key's committed offset | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` (3) | Keys on any `__consumer_offsets` partition whose query failed or that has not caught up are `stale` this cycle |
-| 2. High watermarks | Each topic-partition with a key that passed step 1 is asked once (shared across groups), in batches of `WATERMARK_BATCH_SIZE` (5000), up to `MAX_WATERMARK_BATCHES_IN_FLIGHT` (8) at once; partitions that time out after `WATERMARK_REQUEST_TIMEOUT_MS` (3000) are re-sent once if a whole timeout still fits | `WATERMARK_COLLECTION_DEADLINE_SECONDS` (7.5, half the interval) | Partitions without a valid answer make their keys `unavailable`; later answers are ignored |
-| 3. Calculate | Add each valid high watermark to its partition's history, then backlog, lag age and state for every key, then each group's per-topic aggregate | None: no Kafka calls | — |
+| 2. High watermarks | Each topic-partition with a key that passed step 1 is asked once (shared across groups), in batches of `WATERMARK_BATCH_SIZE` (5000), up to `MAX_WATERMARK_BATCHES_IN_FLIGHT` (8) at once; partitions that time out after `WATERMARK_REQUEST_TIMEOUT_MS` (3000) are re-sent once if a whole timeout still fits; each valid answer is added to its partition's history, and an "unknown topic" answer drops that history | `WATERMARK_COLLECTION_DEADLINE_SECONDS` (7.5, half the interval) | Partitions without a valid answer make their keys `unavailable`; later answers are ignored |
+| 3. Calculate | Backlog, lag age and state for every key, then each group's per-topic aggregate | None: no Kafka calls | — |
 | 4. Publish | The new snapshot replaces the old one in a single step | None | — |
 
 - **Worst case.** Steps 1 and 2 end within 3 + 7.5 = 10.5 s. A request still unanswered at the
@@ -77,7 +77,8 @@ sequenceDiagram
   three limits must add up to less than the interval: 3 + 7.5 + 3 = 13.5 < 15. Then leftover
   requests always expire before the next cycle starts. Start-up rejects settings that break this;
   at the other defaults the interval must be above 12 s.
-- **Normal case.** In the scale tests step 1 took about 1 s at ~9,000 commits/s, and at 12,500
+- **Normal case.** In the 1.0.0 scale tests (before the lag-age history, which adds about 0.2 s
+  per cycle at 100,000 keys) step 1 took about 1 s at ~9,000 commits/s, and at 12,500
   topic-partitions none of 16 cycles was `partial`, so a cycle usually ends far sooner.
 - **Overrun.** If a cycle is still running when the next is due, that tick is skipped; cycles never
   overlap.
@@ -90,7 +91,7 @@ sequenceDiagram
 3. Every `__consumer_offsets` partition is assigned from the beginning (if Kafka is unreachable,
    this is retried every interval; the process never exits for it) and replayed. Cycles run but
    publish no business values until every partition has passed the barrier once.
-4. Histories start empty. A caught-up key reads 0 at once; a lagging key is `warmup` for one
+4. Histories start empty. A key at the end reads 0 at once; a lagging key is `warmup` for one
    cycle, then reads "at least" values (`lag_age_capped` 1) that grow until the history reaches
    back to when it fell behind.
 
@@ -118,12 +119,15 @@ wins:
   watermark changes, otherwise the newest entry's time moves forward. Every cycle is kept for
   `LAG_AGE_FINE_HISTORY_SECONDS` (3600); older entries thin out to about one per
   `LAG_AGE_COARSE_STEP_SECONDS` (900), reading up to one step high; nothing older than
-  `LAG_AGE_MAX_HISTORY_SECONDS` (43200) is needed, and older ages read "at least" that.
+  `LAG_AGE_MAX_HISTORY_SECONDS` (43200) is needed, and older ages read "at least" that. At most
+  ⌈fine ÷ interval⌉ + 2 × ⌈(max − fine) ÷ step⌉ + 3 entries of 16 bytes: 331 (5 KB) at the
+  defaults, 811 at a 5 s interval; start-up rejects over 2000; an idle partition keeps one or two.
 - Only a valid high watermark adds to the history; a failed one, or a key whose barrier failed
   (never queried), adds nothing, and an unknown-topic answer drops it. A lower high watermark
   (topic recreated) restarts it.
-- `offset_reset_total` counts each time a key's committed offset moves backwards (a rewound
-  group; its lag age stays valid) or enters `reset` (ahead of the high watermark), once per partition and event.
+- `offset_reset_total` counts each entry into `reset` and each commit that moves a key's offset
+  backwards (a rewound group; lag age stays valid), read as it arrives once the key has passed
+  a barrier, so start-up replay never counts old rewinds.
 - A group's topic lag age is its worst partition, "at least" if any partition is, and missing if
   any partition is missing.
 - A key is removed on a tombstone, or after `STATE_GC_CYCLES` (20) "unknown topic" answers with no

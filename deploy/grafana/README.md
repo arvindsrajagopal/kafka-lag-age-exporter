@@ -58,19 +58,19 @@ Reading values:
 - **Lag age** reads the same in all four lag-age panels (bar gauge, both charts, table), with
   automatic units:
 
-  | Lag age | Shown as | Colour (bar gauge, table) |
-  |---|---|---|
-  | under 1 minute | real value | green: healthy, caught up or a cycle or two behind (the grey zone on charts) |
-  | 1 to under 15 minutes | real value | yellow |
-  | 15 minutes to under 1 hour | real value | orange |
-  | 1 hour or more | real value | red |
+  | Lag age (at the default 15 s interval) | Colour (bar gauge, table) |
+  |---|---|
+  | under 1 minute (four intervals) | green: healthy, caught up or a cycle or two behind (the grey zone on charts) |
+  | 1 to under 15 minutes | yellow |
+  | 15 minutes to under 1 hour | orange |
+  | 1 hour or more | red |
 
   Lag age reads in steps of the collection interval and errs high: 0 when caught up, about one
   interval (15 s) a few records behind a busy partition. On charts each line keeps its own colour.
   The healthy band is four collection intervals. If the exporter runs another
   `COLLECTION_INTERVAL_SECONDS`, import a tuned copy instead:
   `.venv/bin/python deploy/grafana/gen_dashboard.py --interval 30 > backlog-drain-30s.json`.
-- **"At least" values** (`lag_age_capped` 1: after an exporter restart, or at
+- **"At least" values** (`lag_age_capped` 1: after an exporter restart or a recreated topic, or at
   `LAG_AGE_MAX_HISTORY_SECONDS`) read "(at least)" after the group/topic name in the bar gauge and
   chart legends, are drawn dashed on charts, and have a "yes" in the table's "at least" column:
   the true age may be higher.
