@@ -46,8 +46,8 @@ _ERROR_HINTS = {  # actionable, secret-free text per error class
     "auth": "TLS/SASL or ACL failure; check credentials and the README's required ACLs",
     "connectivity": "cannot reach Kafka; check the network and KAFKA_BOOTSTRAP_SERVERS",
     "offset_stream": "__consumer_offsets partitions not confirmed within "
-    "OFFSETS_CATCHUP_TIMEOUT_SECONDS (leader move, slow or unreachable broker) or a record "
-    "failed to decode; their keys are stale this cycle",
+    "OFFSETS_CATCHUP_TIMEOUT_SECONDS (leader move, slow or unreachable broker); their keys "
+    "are stale this cycle",
     "watermark": "high watermark queries failed or hit WATERMARK_COLLECTION_DEADLINE_SECONDS; "
     "affected keys are unavailable this cycle",
     "calculation": "pair skew above MAX_PAIR_SKEW_SECONDS; affected keys are stale this cycle",

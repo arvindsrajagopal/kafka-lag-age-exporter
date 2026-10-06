@@ -302,7 +302,7 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 |---|---|
 | `offset_lag`, `topic_offset_lag` | Backlog in offsets: high watermark − committed offset |
 | `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
-| `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
+| `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart or a recreated topic), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
 | `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
 | `offset_reset_total` (per group-topic) | Committed offset moved backwards, or ahead of the high watermark; once per partition and event |
 | `committed_offset`, `high_watermark`, `pair_skew_seconds`, `committed_offset_age_seconds`, `watermark_age_seconds`, `offsets_valid_as_of_timestamp_seconds`, `watermark_observed_timestamp_seconds` | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
@@ -325,8 +325,8 @@ successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_t
 Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
 
 ## Scaling and tuning
-Tested per instance on a local 3-broker CP 8.3 bench at default settings; beyond this is
-untested, not forbidden.
+Tested per instance with 1.0.0, before the lag-age history, on a local 3-broker CP 8.3 bench at
+default settings; beyond this is untested, not forbidden.
 
 | Measure | Tested up to | Result |
 |---|---|---|
@@ -335,10 +335,10 @@ untested, not forbidden.
 | (for comparison) unique topic-partitions | 50,000 | 18 of 76 cycles `partial`, fail-closed |
 
 Plan about 512 MiB per instance at these limits; the watermark history adds about 5 KB per busy
-unique topic-partition at the default 12 h (about 60 MB at 12,500; the exporter's
-`watermark_history_entries` counts them), one entry for an idle one. The unique topic-partition
-count usually binds first (ten groups reading one 100-partition topic count 100). Past a limit,
-shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
+unique topic-partition at the defaults (about 65 MB at 12,500), 13 KB at a 5 s interval (plan
+768 MiB at 12,500), one or two for an idle one (`watermark_history_entries` counts them). The
+unique topic-partition count usually binds first (ten groups reading one 100-partition topic count
+100). Past a limit, shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
 (`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
 each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
 `backlog-drain-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
@@ -370,7 +370,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
 | Small "at least" lag ages after a restart | Expected: the history restarted; they grow until it reaches back to when the group fell behind |
-| Lag age marked "(at least)", dashed (`lag_age_capped 1`) | History does not reach back (after a restart, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
+| Lag age marked "(at least)", dashed (`lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
 | Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
 | High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |

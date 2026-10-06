@@ -1,0 +1,1376 @@
+{
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "10.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    },
+    {
+      "type": "panel",
+      "id": "bargauge",
+      "name": "Bar gauge",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
+  "uid": "kafka-backlog-drain",
+  "title": "Kafka consumer backlog and lag age",
+  "description": "Lag age, backlog and exporter health from backlog-drain-exporter.",
+  "tags": [
+    "kafka",
+    "backlog-drain"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "15s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1,
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "instance",
+        "label": "Exporter",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(kafka_backlog_drain_exporter_ready, instance)",
+          "refId": "instance"
+        },
+        "definition": "label_values(kafka_backlog_drain_exporter_ready, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+          "refId": "cluster"
+        },
+        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "group",
+        "label": "Consumer group",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+          "refId": "group"
+        },
+        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "topic",
+        "label": "Topic",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+          "refId": "topic"
+        },
+        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 2,
+      "type": "row",
+      "title": "Lag age",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 3,
+      "type": "bargauge",
+      "title": "Current lag age (worst 20)",
+      "description": "How long each group/topic's worst partition has been behind its topic's end, right now. Under 20 s (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 20 s, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. A group/topic is omitted when any of its partitions is. See Exporter internals. Shows the worst 20; narrow with the filters at the top to see others.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sort_desc((label_replace((topk(20, kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) and on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (topk(20, kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))))",
+          "legendFormat": "{{consumer_group}} / {{topic}}{{bound}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 20.0
+              },
+              {
+                "color": "orange",
+                "value": 900
+              },
+              {
+                "color": "red",
+                "value": 3600
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "min": 0,
+          "max": 3600
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "top",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 14
+        },
+        "sizing": "manual",
+        "minVizHeight": 40,
+        "maxVizHeight": 40,
+        "minVizWidth": 8,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Lag age per group/topic (worst 20; grey zone = healthy)",
+      "description": "Lag age per group/topic. A line climbing out of the grey zone has been behind for a while. Under 20 s (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 20 s, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. A group/topic is omitted when any of its partitions is. See Exporter internals. Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 16,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "(label_replace((kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
+          "legendFormat": "{{consumer_group}} / {{topic}}{{bound}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1e+300,
+                "to": -1e-09,
+                "result": {
+                  "text": "",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "rgba(150, 150, 150, 0.18)",
+                "value": null
+              },
+              {
+                "color": "transparent",
+                "value": 20.0
+              }
+            ]
+          },
+          "min": 0,
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "never",
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
+            },
+            "thresholdsStyle": {
+              "mode": "area"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*\\(at least\\)$"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1m"
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Offset lag per group/topic (worst 20)",
+      "description": "Raw backlog per group/topic: high watermark minus committed offset. Lag age shows how long it has been building. A caught-up consumer sits between 0 and about one commit interval of records; a line that keeps climbing is real backlog. A missing backlog is never zero: it is omitted while a partition is stale or unavailable, or its committed offset is ahead of the high watermark (reset); a group/topic is omitted when any of its partitions is. Backlog is shown during warmup. Consumers report (commit) their position only every few seconds (Kafka's auto-commit default: 5 s), so even a caught-up consumer shows up to one commit interval of records as lag, and sampling every collection interval (default 15 s) turns that into small steps. Values closely match kafka-consumer-groups --describe (raw backlog also counts transaction markers). Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
+          "legendFormat": "{{consumer_group}} / {{topic}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1m"
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Per partition (drill down)",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Lag age per partition (worst 20; grey zone = healthy)",
+          "description": "Per-partition lag age. A line climbing out of the grey zone has been behind for a while. Under 20 s (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 20 s, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. A group/topic is omitted when any of its partitions is. See Exporter internals. Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "(label_replace((kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic, partition) (kafka_backlog_drain_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic, partition) (kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
+              "legendFormat": "{{consumer_group}} / {{topic}} / {{partition}}{{bound}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "mappings": [
+                {
+                  "type": "range",
+                  "options": {
+                    "from": -1e+300,
+                    "to": -1e-09,
+                    "result": {
+                      "text": "",
+                      "index": 0
+                    }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "rgba(150, 150, 150, 0.18)",
+                    "value": null
+                  },
+                  {
+                    "color": "transparent",
+                    "value": 20.0
+                  }
+                ]
+              },
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never",
+                "scaleDistribution": {
+                  "type": "symlog",
+                  "log": 10,
+                  "linearThreshold": 1
+                },
+                "thresholdsStyle": {
+                  "mode": "area"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".*\\(at least\\)$"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        10,
+                        10
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "sortBy": "Last *",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "interval": "1m"
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Offset lag per partition (worst 20)",
+          "description": "Per-partition raw backlog. A missing backlog is never zero: it is omitted while a partition is stale or unavailable, or its committed offset is ahead of the high watermark (reset); a group/topic is omitted when any of its partitions is. Backlog is shown during warmup. Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 20,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
+              "legendFormat": "{{consumer_group}} / {{topic}} / {{partition}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "sortBy": "Last *",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "interval": "1m"
+        },
+        {
+          "id": 9,
+          "type": "table",
+          "title": "Per-partition state, backlog and lag age (worst 100 by lag age)",
+          "description": "Per-partition state, backlog and lag age; the 'at least' column marks lower bounds. Under 20 s (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 20 s, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. A group/topic is omitted when any of its partitions is. See Exporter internals. Partitions with no lag age are not listed here; see Untrusted partitions under Exporter internals.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 29,
+            "w": 24,
+            "h": 10
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "(topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "B",
+              "expr": "(kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "C",
+              "expr": "(kafka_backlog_drain_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "lag age"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "s"
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "yellow",
+                          "value": 20.0
+                        },
+                        {
+                          "color": "orange",
+                          "value": 900
+                        },
+                        {
+                          "color": "red",
+                          "value": 3600
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "at least"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "1": {
+                            "text": "yes",
+                            "index": 0
+                          },
+                          "0": {
+                            "text": "",
+                            "index": 1
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 90
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {},
+          "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "instance": true,
+                  "job": true
+                },
+                "indexByName": {
+                  "cluster": 0,
+                  "consumer_group": 1,
+                  "topic": 2,
+                  "partition": 3,
+                  "state": 4,
+                  "Value #B": 5,
+                  "Value #A": 6,
+                  "Value #C": 7
+                },
+                "renameByName": {
+                  "Value #A": "lag age",
+                  "Value #B": "backlog",
+                  "Value #C": "at least"
+                }
+              }
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "sort": [
+                  {
+                    "field": "lag age",
+                    "desc": true
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Exporter internals (status, errors, performance)",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 11,
+          "type": "stat",
+          "title": "Exporter",
+          "description": "Not ready: bootstrap replay still running, the last collection cycle failed, collection is overdue (over 2 × COLLECTION_INTERVAL_SECONDS), or an exporter that reported in the last hour no longer answers scrapes. With several exporters selected, this shows the worst of them.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 21,
+            "w": 4,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "min(kafka_backlog_drain_exporter_ready{instance=~\"$instance\"} or on(instance) (up{instance=~\"$instance\"} == 0 and on(instance) last_over_time(kafka_backlog_drain_exporter_ready{instance=~\"$instance\"}[1h])))",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "Ready",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "Not ready",
+                      "color": "red",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "value",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 12,
+          "type": "stat",
+          "title": "Lag metrics",
+          "description": "The lag age, backlog and state series. With several exporters selected, this shows the worst of them. An exporter that stopped answering scrapes shows in the Exporter panel. Withheld: nothing valid to publish right now: bootstrap still running, no groups monitored, no valid partition this cycle, or a failed cycle with FAIL_CLOSED=true (the default: nothing rather than wrong values). With FAIL_CLOSED=false the last snapshot stays published for up to SNAPSHOT_GRACE_SECONDS after a failure.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 4,
+            "y": 21,
+            "w": 4,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "min(kafka_backlog_drain_exporter_business_metrics_available{instance=~\"$instance\"})",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "Publishing",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "Withheld",
+                      "color": "red",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "value",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 13,
+          "type": "stat",
+          "title": "Last collection cycle",
+          "description": "success: every barrier and watermark request succeeded (excessive skew or a decode error can still mark single partitions stale). partial: some failed; affected partitions are stale or unavailable (see the table). failure: nothing collected this cycle. unknown: no cycle has finished yet (just started). With several exporters selected, every current outcome is listed.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 21,
+            "w": 4,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "max by (outcome) (kafka_backlog_drain_exporter_last_collection_outcome{instance=~\"$instance\"}) == 1",
+              "legendFormat": "{{outcome}}",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "color": "text",
+                      "index": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "name",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type": "stat",
+          "title": "Untrusted partitions",
+          "description": "Group-partitions whose values are stale, warming up, reset or unavailable. The table below names them and why.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 21,
+            "w": 4,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "count(kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"}) or (vector(0) and on() min(kafka_backlog_drain_exporter_bootstrap_complete{instance=~\"$instance\"}) == 1)",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "color": {
+                "mode": "thresholds"
+              },
+              "noValue": "Not known yet"
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Collection errors (recent window)",
+          "description": "Errors the exporter hit in each recent window (about a minute at a 15 s scrape interval), by type.\n\n| Type | Meaning | What to do |\n|---|---|---|\n| offset_stream | Fell behind reading consumer positions (\\_\\_consumer_offsets) | A few right after a restart or broker failover: ignore. Persistent: check exporter CPU and network, or raise OFFSETS_CATCHUP_TIMEOUT_SECONDS; see the untrusted-partitions table |\n| watermark | Could not read topic end offsets in time | Check broker health; at large scale shard the instance (Scaling and tuning in the README), or raise WATERMARK_COLLECTION_DEADLINE_SECONDS or COLLECTION_INTERVAL_SECONDS |\n| connectivity | Cannot reach Kafka, or a request timed out | Check network, brokers, KAFKA_BOOTSTRAP_SERVERS. Occasional bursts on a large instance are timed-out watermark batches: see Scaling and tuning in the README |\n| auth | TLS, SASL or permission failure | Check certificates or credentials and the exporter's required ACLs |\n| config | Invalid setting | The exporter log names the setting |\n| calculation | Positions and topic ends read too far apart (over MAX_PAIR_SKEW_SECONDS); those partitions marked untrusted | Usually follows slow cycles; check the freshness chart |\n| metrics_endpoint | A /metrics scrape or certificate reload failed | Check Prometheus's client certificate and certificate rotation |",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 21,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "sum by (error_class) (increase(kafka_backlog_drain_exporter_collection_errors_total{instance=~\"$instance\"}[$__rate_interval])) > 0",
+              "legendFormat": "{{error_class}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No errors",
+              "min": 0,
+              "decimals": 0,
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 60,
+                "lineWidth": 1
+              }
+            },
+            "overrides": []
+          },
+          "options": {}
+        },
+        {
+          "id": 16,
+          "type": "table",
+          "title": "Untrusted partitions: which and why (first 100)",
+          "description": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 24,
+            "w": 16,
+            "h": 4
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "topk(100, kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "None: every partition is ok (or bootstrap still running: see Bootstrap below)"
+            },
+            "overrides": []
+          },
+          "options": {},
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Value": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "type": "stat",
+          "title": "Bootstrap",
+          "description": "Replay of __consumer_offsets finished (every partition caught up once). With several exporters selected, this shows the worst of them. An exporter that stopped answering scrapes shows in the Exporter panel.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 8,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "min(kafka_backlog_drain_exporter_bootstrap_complete{instance=~\"$instance\"})",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {
+                      "text": "Complete",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "0": {
+                      "text": "Replaying",
+                      "color": "red",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "value",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type": "stat",
+          "title": "Bootstrap progress",
+          "description": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 28,
+            "w": 8,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "min(kafka_backlog_drain_exporter_bootstrap_progress_ratio{instance=~\"$instance\"})",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "text": {
+              "valueSize": 26
+            }
+          }
+        },
+        {
+          "id": 19,
+          "type": "stat",
+          "title": "Monitored",
+          "description": "Summed over the selected exporters. Group-partitions are exact; with shards split by topic, a group read on two shards counts once per shard.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 28,
+            "w": 8,
+            "h": 3
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "sum(kafka_backlog_drain_exporter_groups_monitored{instance=~\"$instance\"})",
+              "legendFormat": "groups",
+              "instant": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "B",
+              "expr": "sum(kafka_backlog_drain_exporter_group_partitions_monitored{instance=~\"$instance\"})",
+              "legendFormat": "group-partitions",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "colorMode": "value",
+            "orientation": "horizontal",
+            "text": {
+              "valueSize": 26,
+              "titleSize": 12
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Freshness: worst age and skew (recent window)",
+          "description": "Ages rise from 0 to about one collection interval and reset every cycle; this shows the worst in each window. Partitions go stale when pair skew exceeds MAX_PAIR_SKEW_SECONDS.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 31,
+            "w": 12,
+            "h": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_committed_offset_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "legendFormat": "committed-offset view age"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "B",
+              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_watermark_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "legendFormat": "watermark age"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "C",
+              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_pair_skew_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "legendFormat": "pair skew"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {}
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Cycle and watermark phase duration (p95)",
+          "description": "Should stay well under COLLECTION_INTERVAL_SECONDS; a cycle that overruns makes the next one skip.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 31,
+            "w": 12,
+            "h": 6
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_collection_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+              "legendFormat": "collection cycle"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "refId": "B",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_watermark_phase_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+              "legendFormat": "watermark phase"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {}
+        }
+      ]
+    }
+  ]
+}

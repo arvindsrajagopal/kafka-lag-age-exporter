@@ -208,4 +208,4 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - ../../deploy/grafana/backlog-drain.json:/var/lib/grafana/shipped/backlog-drain.json:ro
+      - ./grafana/backlog-drain-lab.json:/var/lib/grafana/shipped/backlog-drain.json:ro

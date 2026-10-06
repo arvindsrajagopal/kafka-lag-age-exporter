@@ -1,5 +1,6 @@
 """Checks the running lab against live Prometheus and Grafana data: the two exporter shards
-(README "Scaling and tuning") and every query of the shipped dashboard (deploy/grafana). Run through
+(README "Scaling and tuning") and every query of the shipped dashboard, as the lab loads it tuned
+to its collection interval (grafana/backlog-drain-lab.json). Run through
 `./lab verify` once the lab is up and ready; exits non-zero on any failed check.
 
 `--expect-shard-down b` checks the dashboard's view while shard b is stopped instead."""
@@ -16,11 +17,11 @@ from pathlib import Path
 from typing import Any
 
 LAB = Path(__file__).resolve().parent
-ROOT = LAB.parent.parent
 PROMETHEUS = "http://127.0.0.1:19090"
 RANGE_SECONDS = 900  # the dashboard time range the over-time panels are checked across
 TOP = 20  # deploy/grafana/gen_dashboard.py's top-N per chart
 GRAFANA = "http://127.0.0.1:13000"
+LAB_DASHBOARD = LAB / "grafana" / "backlog-drain-lab.json"
 SHARDS = {"a": "exporter-a:9443", "b": "exporter-b:9443"}  # Prometheus `instance` labels
 # Panels that must show data in a healthy, loaded lab; the others may be legitimately empty
 # (no errors, nothing untrusted, not enough history yet for a 5-minute p95).
@@ -146,8 +147,8 @@ def check_stable_top(title: str, expr: str) -> None:
 
 
 def check_dashboard(down: str | None) -> None:
-    print("Shipped dashboard (deploy/grafana/backlog-drain.json) against live data")
-    dashboard = json.loads((ROOT / "deploy/grafana/backlog-drain.json").read_text())
+    print("Shipped dashboard (tuned lab copy) against live data")
+    dashboard = json.loads(LAB_DASHBOARD.read_text())
     match = urllib.parse.urlencode({"match[]": "kafka_backlog_drain_exporter_ready"})
     instances = get_json(f"{PROMETHEUS}/api/v1/label/instance/values?{match}")
     check(
@@ -187,11 +188,11 @@ def check_dashboard(down: str | None) -> None:
 
 def check_grafana() -> None:
     print("Grafana")
-    shipped = json.loads((ROOT / "deploy/grafana/backlog-drain.json").read_text())
+    shipped = json.loads(LAB_DASHBOARD.read_text())
     loaded = get_json(f"{GRAFANA}/api/dashboards/uid/{shipped['uid']}")
     check(
         loaded["dashboard"].get("panels") == shipped["panels"],
-        "the shipped dashboard is provisioned unmodified",
+        "the tuned shipped dashboard is provisioned unmodified",
     )
     home = get_json(f"{GRAFANA}/api/dashboards/home")
     check(home["dashboard"].get("uid") == shipped["uid"], "it is the home dashboard")

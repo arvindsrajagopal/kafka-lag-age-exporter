@@ -202,7 +202,8 @@ def run_cycle(
     monotonic: Callable[[], float] = time.monotonic,
     now: Callable[[], ClockReading] = clock_now,
 ) -> CycleResult:
-    """Run one collection cycle: barrier, watermarks, per-key evaluation, aggregation.
+    """Run one collection cycle: barrier, watermarks, history update, per-key evaluation,
+    state bookkeeping (GC, reset flags), aggregation.
     Never raises: an unhandled exception is itself a complete failure."""
     settings = ctx.settings
     try:
