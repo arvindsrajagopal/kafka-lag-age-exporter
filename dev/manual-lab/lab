@@ -19,7 +19,7 @@ num_ok() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "expected a number, got '$1
 annotate() {  # best effort: a marker at "now" on the shipped dashboard (and, by tag, Lab load)
   local body  # built by json.dumps, so any text is escaped correctly
   if ! body=$("$ROOT/.venv/bin/python" -c 'import json, sys
-print(json.dumps({"dashboardUID": "kafka-backlog-drain", "tags": ["lab"], "text": sys.argv[1]}))' "$*"); then
+print(json.dumps({"dashboardUID": "kafka-lag-age", "tags": ["lab"], "text": sys.argv[1]}))' "$*"); then
     echo "done: $* (no dashboard marker: run 'make setup' for .venv)"; return 0
   fi
   curl -s -m 3 -u admin:admin -H 'Content-Type: application/json' -X POST "$GRAFANA/api/annotations" \

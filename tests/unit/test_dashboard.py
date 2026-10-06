@@ -16,7 +16,7 @@ from kafka_lag_age_exporter import metrics
 
 _ROOT = Path(__file__).resolve().parents[2]
 _GRAFANA = _ROOT / "deploy" / "grafana"
-_METRIC = re.compile(r"\bkafka_backlog_drain_[a-z_]+")
+_METRIC = re.compile(r"\bkafka_lag_age_[a-z_]+")
 _HISTOGRAM_SUFFIXES = ("_bucket", "_sum", "_count")
 
 
@@ -44,7 +44,7 @@ def _queries(node: Any) -> list[str]:
 
 
 def _committed_text() -> str:
-    return (_GRAFANA / "backlog-drain.json").read_text(encoding="utf-8")
+    return (_GRAFANA / "lag-age.json").read_text(encoding="utf-8")
 
 
 def _committed() -> dict[str, Any]:
@@ -85,8 +85,8 @@ def test_dashboard_queries_only_exported_metrics() -> None:
 def test_health_status_panels_take_the_worst_instance() -> None:
     queries = "\n".join(_queries(_committed()))
     for metric in ("ready", "business_metrics_available", "bootstrap_complete"):
-        assert f"min(kafka_backlog_drain_exporter_{metric}{{" in queries
-        assert f"max(kafka_backlog_drain_exporter_{metric}{{" not in queries
+        assert f"min(kafka_lag_age_exporter_{metric}{{" in queries
+        assert f"max(kafka_lag_age_exporter_{metric}{{" not in queries
 
 
 def test_a_down_exporter_counts_as_not_ready() -> None:
@@ -151,8 +151,8 @@ def test_every_line_chart_shares_the_line_style() -> None:
 
 
 _LAG_AGE_METRICS = (
-    "kafka_backlog_drain_lag_age_seconds",
-    "kafka_backlog_drain_topic_lag_age_seconds",
+    "kafka_lag_age_seconds",
+    "kafka_lag_age_topic_seconds",
 )
 
 
@@ -199,7 +199,9 @@ def test_lower_bounds_are_marked_from_the_capped_flag_in_every_lag_age_panel() -
         expr = panel["targets"][0]["expr"]
         if panel["type"] == "table":
             continue
-        assert "lag_age_capped{" in expr and '"bound", " (at least)"' in expr, panel["title"]
+        assert (
+            "kafka_lag_age_capped{" in expr or "kafka_lag_age_topic_capped{" in expr
+        ) and '"bound", " (at least)"' in expr, panel["title"]
         assert panel["targets"][0]["legendFormat"].endswith("{{bound}}"), panel["title"]
         if panel["type"] == "timeseries":
             (override,) = panel["fieldConfig"]["overrides"]
@@ -237,11 +239,11 @@ def test_the_lab_loads_the_dashboard_tuned_to_its_own_interval() -> None:
         check=True,
     )
 
-    assert "./grafana/backlog-drain-lab.json:/var/lib/grafana/shipped/" in compose
-    copy = (lab / "grafana" / "backlog-drain-lab.json").read_text(encoding="utf-8")
+    assert "./grafana/lag-age-lab.json:/var/lib/grafana/shipped/" in compose
+    copy = (lab / "grafana" / "lag-age-lab.json").read_text(encoding="utf-8")
     assert copy == tuned.stdout, (
         "regenerate: .venv/bin/python deploy/grafana/gen_dashboard.py --interval "
-        f"{interval} > dev/manual-lab/grafana/backlog-drain-lab.json"
+        f"{interval} > dev/manual-lab/grafana/lag-age-lab.json"
     )
 
 
@@ -294,7 +296,7 @@ def test_lag_age_charts_share_an_axis_that_fits_the_data_and_draws_zero() -> Non
 def test_the_partition_table_marks_at_least_values() -> None:
     (table,) = [p for p in _lag_age_panels() if p["type"] == "table"]
 
-    assert any("kafka_backlog_drain_lag_age_capped{" in t["expr"] for t in table["targets"])
+    assert any("kafka_lag_age_capped{" in t["expr"] for t in table["targets"])
     renamed = table["transformations"][1]["options"]["renameByName"]
     assert "at least" in renamed.values()
     (column,) = [

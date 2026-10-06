@@ -27,7 +27,7 @@ from kafka_lag_age_exporter.cycle import (
     Publisher,
 )
 
-_NAMESPACE = "kafka_backlog_drain"
+_NAMESPACE = "kafka_lag_age"
 _REVISION_ENV = "BACKLOG_DRAIN_EXPORTER_REVISION"  # set by the image build
 # The same shape `make image` accepts; anything else from the environment is not a revision.
 _REVISION_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -56,13 +56,13 @@ def _key_families(business: BusinessSnapshot, cluster: str) -> Iterator[Metric]:
         f"{_NAMESPACE}_offset_lag", "Raw backlog in offsets.", labels=_KEY_LABELS
     )
     lag_age = GaugeMetricFamily(
-        f"{_NAMESPACE}_lag_age_seconds",
+        f"{_NAMESPACE}_seconds",
         "Seconds the topic's end has been ahead of the group.",
         labels=_KEY_LABELS,
     )
     capped = GaugeMetricFamily(
-        f"{_NAMESPACE}_lag_age_capped",
-        "1 when lag_age_seconds is a lower bound.",
+        f"{_NAMESPACE}_capped",
+        "1 when kafka_lag_age_seconds is a lower bound.",
         labels=_KEY_LABELS,
     )
     for key, result in sorted(business.keys.items()):
@@ -93,13 +93,13 @@ def _topic_families(business: BusinessSnapshot, cluster: str) -> Iterator[Metric
         f"{_NAMESPACE}_topic_offset_lag", "Aggregate backlog for the topic.", labels=_TOPIC_LABELS
     )
     lag_age = GaugeMetricFamily(
-        f"{_NAMESPACE}_topic_lag_age_seconds",
+        f"{_NAMESPACE}_topic_seconds",
         "Worst partition's lag age for the topic.",
         labels=_TOPIC_LABELS,
     )
     capped = GaugeMetricFamily(
-        f"{_NAMESPACE}_topic_lag_age_capped",
-        "1 when topic_lag_age_seconds is a lower bound.",
+        f"{_NAMESPACE}_topic_capped",
+        "1 when kafka_lag_age_topic_seconds is a lower bound.",
         labels=_TOPIC_LABELS,
     )
     reset_total = CounterMetricFamily(
@@ -200,7 +200,7 @@ class BusinessCollector(Collector):
             yield from _diagnostic_families(business, self._cluster, clock_now())
 
 
-_EXPORTER_NS = "kafka_backlog_drain_exporter"
+_EXPORTER_NS = "kafka_lag_age_exporter"
 _ERROR_CLASSES = (
     "config",
     "auth",
@@ -227,7 +227,7 @@ _HELP = {
     "collection_interval_seconds": "Configured interval.",
     "maximum_acceptable_pair_skew_seconds": "Configured max skew.",
     "snapshot_grace_seconds": "Configured grace window.",
-    "lag_age_max_history_seconds": "Configured maximum watermark history.",
+    "max_history_seconds": "Configured maximum watermark history.",
     "watermark_history_entries": "Entries held across all watermark histories.",
     "max_pair_skew_seconds": "Observed max skew, valid pairs.",
     "max_committed_offset_age_seconds": "Age of committed-offset view.",
@@ -314,7 +314,7 @@ def _simple_values(
         ("collection_interval_seconds", settings.collection_interval_seconds),
         ("maximum_acceptable_pair_skew_seconds", settings.max_pair_skew_seconds),
         ("snapshot_grace_seconds", settings.snapshot_grace_seconds),
-        ("lag_age_max_history_seconds", settings.lag_age_max_history_seconds),
+        ("max_history_seconds", settings.lag_age_max_history_seconds),
         ("watermark_history_entries", float(cycle.watermark_history_entries)),
         ("max_pair_skew_seconds", cycle.max_pair_skew_seconds),
         ("max_committed_offset_age_seconds", cycle.max_committed_offset_age_seconds),

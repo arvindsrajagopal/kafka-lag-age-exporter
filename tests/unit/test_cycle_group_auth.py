@@ -125,16 +125,16 @@ def test_fail_closed_failure_publishes_states_but_no_business_values() -> None:
     rendered = _render(publisher)
     business_series = (
         "offset_lag",
-        "lag_age_seconds",
-        "lag_age_capped",
+        "seconds",
+        "capped",
         "topic_offset_lag",
-        "topic_lag_age_seconds",
-        "topic_lag_age_capped",
+        "topic_seconds",
+        "topic_capped",
         "offset_reset_total",
     )
     for series in business_series:  # value lines only; HELP/TYPE headers are always emitted
-        assert f"kafka_backlog_drain_{series}{{" not in rendered
-    assert 'kafka_backlog_drain_state{cluster="c",consumer_group="g",partition="0"' in rendered
+        assert f"kafka_lag_age_{series}{{" not in rendered
+    assert 'kafka_lag_age_state{cluster="c",consumer_group="g",partition="0"' in rendered
     assert publisher.business_metrics_available is False
     # Diagnostics go too: committed offset and high watermark would reveal the lag.
     assert publisher.business is not None and publisher.business.diagnostics == {}
@@ -147,7 +147,7 @@ def test_grace_mode_failure_still_serves_the_last_good_values() -> None:
     publisher.publish(_evaluated_result(cycle.CycleOutcome.SUCCESS, completed_at=100.0))
     publisher.publish(_evaluated_result(cycle.CycleOutcome.FAILURE, completed_at=115.0))
 
-    assert "kafka_backlog_drain_offset_lag{" in _render(publisher)
+    assert "kafka_lag_age_offset_lag{" in _render(publisher)
     assert publisher.business_metrics_stale is True
 
 
@@ -171,11 +171,11 @@ def test_group_auth_failure_end_to_end_keeps_states_and_withholds_every_value() 
     rendered = _render(publisher)
     assert result.outcome is cycle.CycleOutcome.FAILURE
     assert result.business.keys[("g", "t", 0)] == LagAgeResult(KeyState.OK, 0, 0.0, False)
-    state_lines = [line for line in rendered.splitlines() if "kafka_backlog_drain_state{" in line]
+    state_lines = [line for line in rendered.splitlines() if "kafka_lag_age_state{" in line]
     assert len(state_lines) == 1 and 'state="ok"' in state_lines[0]
-    assert "kafka_backlog_drain_offset_lag{" not in rendered
-    assert "kafka_backlog_drain_lag_age_seconds{" not in rendered
-    assert "kafka_backlog_drain_topic_offset_lag{" not in rendered
+    assert "kafka_lag_age_offset_lag{" not in rendered
+    assert "kafka_lag_age_seconds{" not in rendered
+    assert "kafka_lag_age_topic_offset_lag{" not in rendered
 
 
 def test_no_group_auth_error_is_unaffected() -> None:

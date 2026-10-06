@@ -4,8 +4,8 @@ A Prometheus exporter that reports, for every Kafka consumer group, how far behi
 records and for how long, per `(consumer_group, topic, partition)`:
 
 ```
-kafka_backlog_drain_offset_lag{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 1200.0
-kafka_backlog_drain_lag_age_seconds{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 45.0
+kafka_lag_age_offset_lag{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 1200.0
+kafka_lag_age_seconds{cluster="prod",consumer_group="orders",partition="0",topic="orders"} 45.0
 ```
 
 Lag age is how long the topic's end has been ahead of the group: about how long ago the producer
@@ -296,13 +296,13 @@ see [Scaling](#scaling-and-tuning)) before it is ready: follow it with `bootstra
 
 ## Metrics
 Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group-topic (no
-`partition`), all prefixed `kafka_backlog_drain_`:
+`partition`), all prefixed `kafka_lag_age_`:
 
 | Series | Meaning |
 |---|---|
 | `offset_lag`, `topic_offset_lag` | Backlog in offsets: high watermark − committed offset |
-| `lag_age_seconds`, `topic_lag_age_seconds` | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
-| `lag_age_capped`, `topic_lag_age_capped` | 1 for an "at least" value: the history does not reach back far enough (after a restart or a recreated topic), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
+| `seconds`, `topic_seconds` (`kafka_lag_age_seconds`, `kafka_lag_age_topic_seconds`) | Lag age: `0` when caught up; otherwise the time since the newest high watermark at or below the committed offset was last seen (a topic: its worst partition) |
+| `capped`, `topic_capped` (`kafka_lag_age_capped`, `kafka_lag_age_topic_capped`) | 1 for an "at least" value: the history does not reach back far enough (after a restart or a recreated topic), or the value is clamped at `LAG_AGE_MAX_HISTORY_SECONDS` (a topic: if any partition is) |
 | `state` | Value 1 with `state` = `ok`, `warmup`, `stale`, `unavailable` or `reset` |
 | `offset_reset_total` (per group-topic) | Committed offset moved backwards, or ahead of the high watermark; once per partition and event |
 | `committed_offset`, `high_watermark`, `pair_skew_seconds`, `committed_offset_age_seconds`, `watermark_age_seconds`, `offsets_valid_as_of_timestamp_seconds`, `watermark_observed_timestamp_seconds` | Only with `DIAGNOSTIC_METRICS_ENABLED=true` |
@@ -315,7 +315,7 @@ a few records behind a busy partition. Set alert thresholds well above the inter
 capped value as at least that old. After a restart, caught-up keys read 0 at once; lagging keys
 are `warmup` for one cycle, then read "at least" values that grow as the history rebuilds.
 
-Exporter health (`kafka_backlog_drain_exporter_`): `up`, `ready`, `bootstrap_complete`,
+Exporter health (`kafka_lag_age_exporter_`): `up`, `ready`, `bootstrap_complete`,
 `bootstrap_progress_ratio`, `business_metrics_available`/`_stale`,
 `last_collection_outcome{outcome}`, `collection_duration_seconds`,
 `collection_errors_total{error_class}` (`config`, `auth`, `connectivity`, `offset_stream`,
@@ -370,7 +370,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
 | Small "at least" lag ages after a restart | Expected: the history restarted; they grow until it reaches back to when the group fell behind |
-| Lag age marked "(at least)", dashed (`lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
+| Lag age marked "(at least)", dashed (`kafka_lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
 | Cycles overrunning (missed ticks) | Raise `COLLECTION_INTERVAL_SECONDS`; the watermark deadline follows it |
 | High `offsets_topic_max_catchup_lag` that keeps falling | A `__consumer_offsets` partition is being replayed (e.g. after truncation): progress, not a stall |

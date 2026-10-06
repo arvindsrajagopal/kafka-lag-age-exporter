@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: shipped  # the shipped dashboard tuned to the lab's 5 s interval (backlog-drain-lab.json)
+  - name: shipped  # the shipped dashboard tuned to the lab's 5 s interval (lag-age-lab.json)
     folder: ""
     type: file
     allowUiUpdates: false

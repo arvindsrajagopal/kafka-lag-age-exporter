@@ -19,7 +19,7 @@ from exporter_harness import RunningExporter, running_exporter, scrape
 pytestmark = pytest.mark.integration
 
 READY_TIMEOUT_SECONDS = 60.0
-_STATE_LINE = re.compile(r"^kafka_backlog_drain_state\{([^}]*)\} 1\.0$", re.M)
+_STATE_LINE = re.compile(r"^kafka_lag_age_state\{([^}]*)\} 1\.0$", re.M)
 
 
 def _ready(exporter: RunningExporter) -> bool:

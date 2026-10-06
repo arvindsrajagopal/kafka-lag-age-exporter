@@ -37,7 +37,7 @@ def test_probe_and_valid_certificate_serve_a_running_exporter(tmp_path: Path) ->
 
         status, body = scrape(exporter.metrics_port, exporter.scrape_context())
         assert status == 200
-        assert b"kafka_backlog_drain_exporter_up 1.0" in body
+        assert b"kafka_lag_age_exporter_up 1.0" in body
 
 
 def test_missing_and_untrusted_client_certificates_are_rejected(tmp_path: Path) -> None:

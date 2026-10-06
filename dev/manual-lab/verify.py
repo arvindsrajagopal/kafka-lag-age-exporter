@@ -1,6 +1,6 @@
 """Checks the running lab against live Prometheus and Grafana data: the two exporter shards
 (README "Scaling and tuning") and every query of the shipped dashboard, as the lab loads it tuned
-to its collection interval (grafana/backlog-drain-lab.json). Run through
+to its collection interval (grafana/lag-age-lab.json). Run through
 `./lab verify` once the lab is up and ready; exits non-zero on any failed check.
 
 `--expect-shard-down b` checks the dashboard's view while shard b is stopped instead."""
@@ -21,7 +21,7 @@ PROMETHEUS = "http://127.0.0.1:19090"
 RANGE_SECONDS = 900  # the dashboard time range the over-time panels are checked across
 TOP = 20  # deploy/grafana/gen_dashboard.py's top-N per chart
 GRAFANA = "http://127.0.0.1:13000"
-LAB_DASHBOARD = LAB / "grafana" / "backlog-drain-lab.json"
+LAB_DASHBOARD = LAB / "grafana" / "lag-age-lab.json"
 SHARDS = {"a": "exporter-a:9443", "b": "exporter-b:9443"}  # Prometheus `instance` labels
 # Panels that must show data in a healthy, loaded lab; the others may be legitimately empty
 # (no errors, nothing untrusted, not enough history yet for a 5-minute p95).
@@ -86,7 +86,7 @@ def check_shards(down: str | None) -> None:
     check(set(lists) == set(SHARDS), f"docker-compose.yml defines shards {sorted(SHARDS)}")
     check(not (lists.get("a", set()) & lists.get("b", set())), "allowlists are disjoint")
     check(set().union(*lists.values()) == groups, "allowlists together cover every lab group")
-    ready = by_instance("kafka_backlog_drain_exporter_ready")
+    ready = by_instance("kafka_lag_age_exporter_ready")
     up = by_instance('up{job="backlog-drain-exporter"}')
     for shard, instance in SHARDS.items():
         if shard == down:
@@ -94,7 +94,7 @@ def check_shards(down: str | None) -> None:
             continue
         check(ready.get(instance) == 1.0, f"shard {shard} is ready")
     live = {s: i for s, i in SHARDS.items() if s != down}
-    served = query("count by (instance, consumer_group) (kafka_backlog_drain_state)")
+    served = query("count by (instance, consumer_group) (kafka_lag_age_state)")
     seen: dict[str, set[str]] = {i: set() for i in live.values()}
     for series in served:
         seen.setdefault(series["metric"]["instance"], set()).add(series["metric"]["consumer_group"])
@@ -104,10 +104,10 @@ def check_shards(down: str | None) -> None:
             f"shard {shard} reports exactly its allowlisted groups {sorted(lists[shard])}",
         )
     duplicated = query(
-        "count by (cluster, consumer_group, topic, partition) (kafka_backlog_drain_state) > 1"
+        "count by (cluster, consumer_group, topic, partition) (kafka_lag_age_state) > 1"
     )
     check(not duplicated, "no state series is published by both shards")
-    monitored = by_instance("kafka_backlog_drain_exporter_group_partitions_monitored")
+    monitored = by_instance("kafka_lag_age_exporter_group_partitions_monitored")
     for shard, instance in live.items():
         expected = sum(group_partitions[g] for g in lists[shard])
         check(
@@ -115,7 +115,7 @@ def check_shards(down: str | None) -> None:
             f"shard {shard} monitors {expected} group-partitions (data set)",
         )
     if down is None:
-        total = query("count(kafka_backlog_drain_state)")
+        total = query("count(kafka_lag_age_state)")
         check(
             bool(total) and float(total[0]["value"][1]) == sum(group_partitions.values()),
             f"all {sum(group_partitions.values())} group-partitions have a state series",
@@ -149,7 +149,7 @@ def check_stable_top(title: str, expr: str) -> None:
 def check_dashboard(down: str | None) -> None:
     print("Shipped dashboard (tuned lab copy) against live data")
     dashboard = json.loads(LAB_DASHBOARD.read_text())
-    match = urllib.parse.urlencode({"match[]": "kafka_backlog_drain_exporter_ready"})
+    match = urllib.parse.urlencode({"match[]": "kafka_lag_age_exporter_ready"})
     instances = get_json(f"{PROMETHEUS}/api/v1/label/instance/values?{match}")
     check(
         set(SHARDS.values()) <= set(instances["data"]),
@@ -203,7 +203,7 @@ def wait_for_warmup(timeout: float = 180.0) -> None:
     panels built on it can be empty for a cycle after a (re)start: wait that out first."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        warming = query('count(kafka_backlog_drain_state{state="warmup"})')
+        warming = query('count(kafka_lag_age_state{state="warmup"})')
         if not warming:
             return
         print(f"  waiting: {int(float(warming[0]['value'][1]))} group-partitions still in warmup")

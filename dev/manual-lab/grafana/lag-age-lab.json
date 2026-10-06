@@ -37,7 +37,7 @@
       "version": ""
     }
   ],
-  "uid": "kafka-backlog-drain",
+  "uid": "kafka-lag-age",
   "title": "Kafka consumer backlog and lag age",
   "description": "Lag age, backlog and exporter health from backlog-drain-exporter.",
   "tags": [
@@ -103,10 +103,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_backlog_drain_exporter_ready, instance)",
+          "query": "label_values(kafka_lag_age_exporter_ready, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(kafka_backlog_drain_exporter_ready, instance)",
+        "definition": "label_values(kafka_lag_age_exporter_ready, instance)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -127,10 +127,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\"}, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\"}, cluster)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -151,10 +151,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
           "refId": "group"
         },
-        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -175,10 +175,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
           "refId": "topic"
         },
-        "definition": "label_values(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -228,7 +228,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sort_desc((label_replace((topk(20, kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) and on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (topk(20, kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))))",
+          "expr": "sort_desc((label_replace((topk(20, kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) and on(cluster, instance, consumer_group, topic) (kafka_lag_age_topic_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (topk(20, kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))))",
           "legendFormat": "{{consumer_group}} / {{topic}}{{bound}}",
           "instant": true
         }
@@ -310,7 +310,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "(label_replace((kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
+          "expr": "(label_replace((kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic) (kafka_lag_age_topic_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_lag_age_topic_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
           "legendFormat": "{{consumer_group}} / {{topic}}{{bound}}"
         }
       ],
@@ -417,7 +417,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_backlog_drain_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
+          "expr": "kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic) topk(20, max_over_time(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
           "legendFormat": "{{consumer_group}} / {{topic}}"
         }
       ],
@@ -482,7 +482,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "(label_replace((kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic, partition) (kafka_backlog_drain_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic, partition) (kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
+              "expr": "(label_replace((kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))) and on(cluster, instance, consumer_group, topic, partition) (kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic, partition) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))))",
               "legendFormat": "{{consumer_group}} / {{topic}} / {{partition}}{{bound}}"
             }
           ],
@@ -589,7 +589,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
+              "expr": "kafka_lag_age_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(20, max_over_time(kafka_lag_age_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end()))",
               "legendFormat": "{{consumer_group}} / {{topic}} / {{partition}}"
             }
           ],
@@ -642,7 +642,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "(topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "expr": "(topk(100, kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
               "instant": true,
               "format": "table"
             },
@@ -652,7 +652,7 @@
                 "uid": "${datasource}"
               },
               "refId": "B",
-              "expr": "(kafka_backlog_drain_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "expr": "(kafka_lag_age_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
               "instant": true,
               "format": "table"
             },
@@ -662,7 +662,7 @@
                 "uid": "${datasource}"
               },
               "refId": "C",
-              "expr": "(kafka_backlog_drain_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_backlog_drain_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
+              "expr": "(kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} and on(cluster, instance, consumer_group, topic, partition) topk(100, kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})) * on(cluster, instance, consumer_group, topic, partition) group_left(state) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"} == 1)",
               "instant": true,
               "format": "table"
             }
@@ -824,7 +824,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "min(kafka_backlog_drain_exporter_ready{instance=~\"$instance\"} or on(instance) (up{instance=~\"$instance\"} == 0 and on(instance) last_over_time(kafka_backlog_drain_exporter_ready{instance=~\"$instance\"}[1h])))",
+              "expr": "min(kafka_lag_age_exporter_ready{instance=~\"$instance\"} or on(instance) (up{instance=~\"$instance\"} == 0 and on(instance) last_over_time(kafka_lag_age_exporter_ready{instance=~\"$instance\"}[1h])))",
               "instant": true
             }
           ],
@@ -881,7 +881,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "min(kafka_backlog_drain_exporter_business_metrics_available{instance=~\"$instance\"})",
+              "expr": "min(kafka_lag_age_exporter_business_metrics_available{instance=~\"$instance\"})",
               "instant": true
             }
           ],
@@ -938,7 +938,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "max by (outcome) (kafka_backlog_drain_exporter_last_collection_outcome{instance=~\"$instance\"}) == 1",
+              "expr": "max by (outcome) (kafka_lag_age_exporter_last_collection_outcome{instance=~\"$instance\"}) == 1",
               "legendFormat": "{{outcome}}",
               "instant": true
             }
@@ -990,7 +990,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "count(kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"}) or (vector(0) and on() min(kafka_backlog_drain_exporter_bootstrap_complete{instance=~\"$instance\"}) == 1)",
+              "expr": "count(kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"}) or (vector(0) and on() min(kafka_lag_age_exporter_bootstrap_complete{instance=~\"$instance\"}) == 1)",
               "instant": true
             }
           ],
@@ -1046,7 +1046,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "sum by (error_class) (increase(kafka_backlog_drain_exporter_collection_errors_total{instance=~\"$instance\"}[$__rate_interval])) > 0",
+              "expr": "sum by (error_class) (increase(kafka_lag_age_exporter_collection_errors_total{instance=~\"$instance\"}[$__rate_interval])) > 0",
               "legendFormat": "{{error_class}}"
             }
           ],
@@ -1087,7 +1087,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "topk(100, kafka_backlog_drain_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)",
+              "expr": "topk(100, kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)",
               "instant": true,
               "format": "table"
             }
@@ -1136,7 +1136,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "min(kafka_backlog_drain_exporter_bootstrap_complete{instance=~\"$instance\"})",
+              "expr": "min(kafka_lag_age_exporter_bootstrap_complete{instance=~\"$instance\"})",
               "instant": true
             }
           ],
@@ -1193,7 +1193,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "min(kafka_backlog_drain_exporter_bootstrap_progress_ratio{instance=~\"$instance\"})",
+              "expr": "min(kafka_lag_age_exporter_bootstrap_progress_ratio{instance=~\"$instance\"})",
               "instant": true
             }
           ],
@@ -1232,7 +1232,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "sum(kafka_backlog_drain_exporter_groups_monitored{instance=~\"$instance\"})",
+              "expr": "sum(kafka_lag_age_exporter_groups_monitored{instance=~\"$instance\"})",
               "legendFormat": "groups",
               "instant": true
             },
@@ -1242,7 +1242,7 @@
                 "uid": "${datasource}"
               },
               "refId": "B",
-              "expr": "sum(kafka_backlog_drain_exporter_group_partitions_monitored{instance=~\"$instance\"})",
+              "expr": "sum(kafka_lag_age_exporter_group_partitions_monitored{instance=~\"$instance\"})",
               "legendFormat": "group-partitions",
               "instant": true
             }
@@ -1289,7 +1289,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_committed_offset_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "expr": "max(max_over_time(kafka_lag_age_exporter_max_committed_offset_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
               "legendFormat": "committed-offset view age"
             },
             {
@@ -1298,7 +1298,7 @@
                 "uid": "${datasource}"
               },
               "refId": "B",
-              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_watermark_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "expr": "max(max_over_time(kafka_lag_age_exporter_max_watermark_age_seconds{instance=~\"$instance\"}[$__rate_interval]))",
               "legendFormat": "watermark age"
             },
             {
@@ -1307,7 +1307,7 @@
                 "uid": "${datasource}"
               },
               "refId": "C",
-              "expr": "max(max_over_time(kafka_backlog_drain_exporter_max_pair_skew_seconds{instance=~\"$instance\"}[$__rate_interval]))",
+              "expr": "max(max_over_time(kafka_lag_age_exporter_max_pair_skew_seconds{instance=~\"$instance\"}[$__rate_interval]))",
               "legendFormat": "pair skew"
             }
           ],
@@ -1345,7 +1345,7 @@
                 "uid": "${datasource}"
               },
               "refId": "A",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_collection_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_lag_age_exporter_collection_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
               "legendFormat": "collection cycle"
             },
             {
@@ -1354,7 +1354,7 @@
                 "uid": "${datasource}"
               },
               "refId": "B",
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_watermark_phase_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(kafka_lag_age_exporter_watermark_phase_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
               "legendFormat": "watermark phase"
             }
           ],
