@@ -21,7 +21,7 @@ from stream_fakes import (
     stream_settings,
 )
 
-from backlog_drain_exporter import offsets_stream
+from kafka_lag_age_exporter import offsets_stream
 
 
 def test_create_consumer_passes_properties_to_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -34,7 +34,7 @@ def test_create_consumer_passes_properties_to_the_client(monkeypatch: pytest.Mon
     monkeypatch.setattr(offsets_stream, "Consumer", _RecordingConsumer)
     properties = {
         "bootstrap.servers": "broker:9092",
-        "group.id": "backlog-drain-exporter-offsets",
+        "group.id": "kafka-lag-age-exporter-offsets",
         "enable.auto.commit": "false",
     }
 

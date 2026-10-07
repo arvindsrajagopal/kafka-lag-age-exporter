@@ -82,7 +82,7 @@ def test_servicemonitor_scrapes_metrics_over_mtls() -> None:
 
 
 def test_systemd_unit_runs_as_a_dedicated_non_root_service_account() -> None:
-    text = (_SYSTEMD / "backlog-drain-exporter.service").read_text()
+    text = (_SYSTEMD / "kafka-lag-age-exporter.service").read_text()
     assert re.search(r"^User=exporter\s*$", text, re.MULTILINE)
     assert re.search(r"^Group=exporter\s*$", text, re.MULTILINE)
     assert re.search(r"^ProtectSystem=strict\s*$", text, re.MULTILINE)

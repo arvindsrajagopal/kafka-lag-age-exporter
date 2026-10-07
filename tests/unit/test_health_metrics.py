@@ -8,12 +8,12 @@ import confluent_kafka
 import pytest
 from prometheus_client import CollectorRegistry, generate_latest
 
-from backlog_drain_exporter import metrics as metrics_module
-from backlog_drain_exporter.__main__ import ExporterHealth
-from backlog_drain_exporter.barrier import BarrierState, bootstrap_progress_ratio
-from backlog_drain_exporter.clock import ClockReading
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.cycle import (
+from kafka_lag_age_exporter import metrics as metrics_module
+from kafka_lag_age_exporter.__main__ import ExporterHealth
+from kafka_lag_age_exporter.barrier import BarrierState, bootstrap_progress_ratio
+from kafka_lag_age_exporter.clock import ClockReading
+from kafka_lag_age_exporter.config import Settings, build_kafka_client_properties
+from kafka_lag_age_exporter.cycle import (
     BusinessSnapshot,
     CycleContext,
     CycleOutcome,
@@ -21,9 +21,9 @@ from backlog_drain_exporter.cycle import (
     CycleState,
     Publisher,
 )
-from backlog_drain_exporter.metrics import HealthCollector
-from backlog_drain_exporter.state import StreamState
-from backlog_drain_exporter.watermarks import WatermarkCollectorState
+from kafka_lag_age_exporter.metrics import HealthCollector
+from kafka_lag_age_exporter.state import StreamState
+from kafka_lag_age_exporter.watermarks import WatermarkCollectorState
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -108,31 +108,43 @@ def _fixed_reading(monotonic: float, wall: float, monkeypatch: pytest.MonkeyPatc
 
 
 def test_up_and_build_info(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("BACKLOG_DRAIN_EXPORTER_REVISION", raising=False)  # direct install
+    monkeypatch.delenv("LAG_AGE_EXPORTER_REVISION", raising=False)  # direct install
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
-    assert "kafka_backlog_drain_exporter_up 1.0" in output
+    assert "kafka_lag_age_exporter_up 1.0" in output
     label = (
         f'commit="",confluent_kafka_version="{confluent_kafka.version()[0]}",'
         f'librdkafka_version="{confluent_kafka.libversion()[0]}"'
     )
     assert label in output
-    assert "kafka_backlog_drain_exporter_build_info{" in output
+    assert "kafka_lag_age_exporter_build_info{" in output
 
 
 def test_build_info_commit_comes_from_the_image_build(monkeypatch: pytest.MonkeyPatch) -> None:
     """The image build stamps the git revision; the exporter never runs git itself."""
-    monkeypatch.setenv("BACKLOG_DRAIN_EXPORTER_REVISION", "abc1234def56")
+    monkeypatch.setenv("LAG_AGE_EXPORTER_REVISION", "abc1234def56")
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
     assert 'commit="abc1234def56"' in output
+
+
+def test_the_image_revision_is_never_passed_to_the_kafka_clients() -> None:
+    """The image sets the revision in every container; a `KAFKA_` name would be read as a client
+    property, which librdkafka rejects at start-up."""
+    env = {
+        "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
+        metrics_module._REVISION_ENV: "abc1234def56",
+    }
+    consumer, admin = build_kafka_client_properties(env, "monitor-group")
+
+    assert "abc1234def56" not in {**consumer, **admin}.values()
 
 
 @pytest.mark.parametrize("value", ["abc;rm -rf x", "release/1.0", "a" * 65, 'x"y'])
 def test_build_info_commit_is_empty_for_a_value_that_is_not_a_plain_revision(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    monkeypatch.setenv("BACKLOG_DRAIN_EXPORTER_REVISION", value)
+    monkeypatch.setenv("LAG_AGE_EXPORTER_REVISION", value)
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
     assert 'commit=""' in output
@@ -141,10 +153,10 @@ def test_build_info_commit_is_empty_for_a_value_that_is_not_a_plain_revision(
 def test_last_collection_outcome_one_hot_unknown_before_first_cycle() -> None:
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="unknown"} 1.0' in output
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="success"} 0.0' in output
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="partial"} 0.0' in output
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="failure"} 0.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="unknown"} 1.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="success"} 0.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="partial"} 0.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="failure"} 0.0' in output
 
 
 def test_last_collection_outcome_one_hot_after_a_cycle() -> None:
@@ -154,9 +166,9 @@ def test_last_collection_outcome_one_hot_after_a_cycle() -> None:
 
     output = _render(_ctx(), publisher, ExporterHealth())
 
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="partial"} 1.0' in output
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="success"} 0.0' in output
-    assert 'kafka_backlog_drain_exporter_last_collection_outcome{outcome="unknown"} 0.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="partial"} 1.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="success"} 0.0' in output
+    assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="unknown"} 0.0' in output
 
 
 def test_collection_errors_and_decoder_skipped_preseeded_with_every_class() -> None:
@@ -177,14 +189,11 @@ def test_collection_errors_and_decoder_skipped_preseeded_with_every_class() -> N
         "metrics_endpoint",
     ):
         assert f'error_class="{error_class}"' in output
-    assert (
-        'kafka_backlog_drain_exporter_collection_errors_total{error_class="watermark"} 2.0'
-        in output
-    )
+    assert 'kafka_lag_age_exporter_collection_errors_total{error_class="watermark"} 2.0' in output
     for reason in ("group_state", "unknown_key_type"):
         assert f'reason="{reason}"' in output
     assert (
-        'kafka_backlog_drain_exporter_decoder_skipped_records_total{reason="group_metadata"} 3.0'
+        'kafka_lag_age_exporter_decoder_skipped_records_total{reason="group_metadata"} 3.0'
         in output
     )
 
@@ -198,19 +207,12 @@ def test_histogram_buckets_and_shared_bucket_list() -> None:
 
     output = _render(_ctx(watermark_state=watermark_state), _publisher(), health)
 
-    assert (
-        'kafka_backlog_drain_exporter_collection_duration_seconds_bucket{le="0.05"} 1.0' in output
-    )
-    assert 'kafka_backlog_drain_exporter_collection_duration_seconds_bucket{le="0.5"} 2.0' in output
-    assert (
-        'kafka_backlog_drain_exporter_collection_duration_seconds_bucket{le="+Inf"} 2.0' in output
-    )
-    assert "kafka_backlog_drain_exporter_collection_duration_seconds_sum 0.32" in output
-    assert "kafka_backlog_drain_exporter_collection_duration_seconds_count 2.0" in output
-    assert (
-        'kafka_backlog_drain_exporter_watermark_phase_duration_seconds_bucket{le="15"} 1.0'
-        in output
-    )
+    assert 'kafka_lag_age_exporter_collection_duration_seconds_bucket{le="0.05"} 1.0' in output
+    assert 'kafka_lag_age_exporter_collection_duration_seconds_bucket{le="0.5"} 2.0' in output
+    assert 'kafka_lag_age_exporter_collection_duration_seconds_bucket{le="+Inf"} 2.0' in output
+    assert "kafka_lag_age_exporter_collection_duration_seconds_sum 0.32" in output
+    assert "kafka_lag_age_exporter_collection_duration_seconds_count 2.0" in output
+    assert 'kafka_lag_age_exporter_watermark_phase_duration_seconds_bucket{le="15"} 1.0' in output
 
 
 def test_bootstrap_progress_and_duration(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,9 +232,9 @@ def test_bootstrap_progress_and_duration(monkeypatch: pytest.MonkeyPatch) -> Non
         ExporterHealth(),
     )
 
-    assert "kafka_backlog_drain_exporter_bootstrap_progress_ratio 0.25" in output
-    assert "kafka_backlog_drain_exporter_bootstrap_duration_seconds 100.0" in output
-    assert "kafka_backlog_drain_exporter_offsets_topic_partitions_bootstrapped 1.0" in output
+    assert "kafka_lag_age_exporter_bootstrap_progress_ratio 0.25" in output
+    assert "kafka_lag_age_exporter_bootstrap_duration_seconds 100.0" in output
+    assert "kafka_lag_age_exporter_offsets_topic_partitions_bootstrapped 1.0" in output
 
 
 def test_bootstrap_progress_ratio_is_one_once_publisher_reports_complete(
@@ -251,8 +253,8 @@ def test_bootstrap_progress_ratio_is_one_once_publisher_reports_complete(
         _ctx(barrier_state=barrier_state, applied_position={0: 150}), publisher, ExporterHealth()
     )
 
-    assert "kafka_backlog_drain_exporter_bootstrap_progress_ratio 1.0" in output
-    assert "kafka_backlog_drain_exporter_bootstrap_duration_seconds 42.0" in output
+    assert "kafka_lag_age_exporter_bootstrap_progress_ratio 1.0" in output
+    assert "kafka_lag_age_exporter_bootstrap_duration_seconds 42.0" in output
 
 
 def test_empty_values_when_the_cycle_has_no_valid_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,10 +262,10 @@ def test_empty_values_when_the_cycle_has_no_valid_pairs(monkeypatch: pytest.Monk
 
     output = _render(_ctx(), _publisher(), ExporterHealth())
 
-    assert "kafka_backlog_drain_exporter_max_pair_skew_seconds 0.0" in output
-    assert "kafka_backlog_drain_exporter_max_committed_offset_age_seconds 0.0" in output
-    assert "kafka_backlog_drain_exporter_max_watermark_age_seconds 0.0" in output
-    assert "kafka_backlog_drain_exporter_last_successful_collection_timestamp_seconds" not in output
+    assert "kafka_lag_age_exporter_max_pair_skew_seconds 0.0" in output
+    assert "kafka_lag_age_exporter_max_committed_offset_age_seconds 0.0" in output
+    assert "kafka_lag_age_exporter_max_watermark_age_seconds 0.0" in output
+    assert "kafka_lag_age_exporter_last_successful_collection_timestamp_seconds" not in output
 
 
 def test_valid_pair_metrics_are_the_cycles_own_values(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -279,10 +281,10 @@ def test_valid_pair_metrics_are_the_cycles_own_values(monkeypatch: pytest.Monkey
 
     output = _render(_ctx(cycle_state=cycle_state), _publisher(), health)
 
-    assert "kafka_backlog_drain_exporter_max_pair_skew_seconds 7.5" in output
-    assert "kafka_backlog_drain_exporter_max_committed_offset_age_seconds 50.0" in output
-    assert "kafka_backlog_drain_exporter_max_watermark_age_seconds 20.0" in output
-    assert "kafka_backlog_drain_exporter_last_successful_collection_timestamp_seconds" in output
+    assert "kafka_lag_age_exporter_max_pair_skew_seconds 7.5" in output
+    assert "kafka_lag_age_exporter_max_committed_offset_age_seconds 50.0" in output
+    assert "kafka_lag_age_exporter_max_watermark_age_seconds 20.0" in output
+    assert "kafka_lag_age_exporter_last_successful_collection_timestamp_seconds" in output
 
 
 def test_barrier_and_watermark_phase_gauges() -> None:
@@ -299,10 +301,10 @@ def test_barrier_and_watermark_phase_gauges() -> None:
         ExporterHealth(),
     )
 
-    assert "kafka_backlog_drain_exporter_offsets_topic_max_catchup_lag 12.0" in output
-    assert "kafka_backlog_drain_exporter_offsets_topic_partitions_fresh 4.0" in output
-    assert "kafka_backlog_drain_exporter_watermark_batches_in_flight_max 3.0" in output
-    assert "kafka_backlog_drain_exporter_watermark_deadline_exceeded_total 2.0" in output
+    assert "kafka_lag_age_exporter_offsets_topic_max_catchup_lag 12.0" in output
+    assert "kafka_lag_age_exporter_offsets_topic_partitions_fresh 4.0" in output
+    assert "kafka_lag_age_exporter_watermark_batches_in_flight_max 3.0" in output
+    assert "kafka_lag_age_exporter_watermark_deadline_exceeded_total 2.0" in output
 
 
 def test_monitored_counts_come_from_the_cycle_scoped_fields_not_a_live_state_scan() -> None:
@@ -315,9 +317,9 @@ def test_monitored_counts_come_from_the_cycle_scoped_fields_not_a_live_state_sca
 
     output = _render(_ctx(cycle_state=cycle_state), _publisher(), ExporterHealth())
 
-    assert "kafka_backlog_drain_exporter_groups_monitored 2.0" in output
-    assert "kafka_backlog_drain_exporter_group_partitions_monitored 5.0" in output
-    assert "kafka_backlog_drain_exporter_topic_partitions_monitored 3.0" in output
+    assert "kafka_lag_age_exporter_groups_monitored 2.0" in output
+    assert "kafka_lag_age_exporter_group_partitions_monitored 5.0" in output
+    assert "kafka_lag_age_exporter_topic_partitions_monitored 3.0" in output
 
 
 def test_capacity_gauges_and_rejected_total() -> None:
@@ -329,9 +331,9 @@ def test_capacity_gauges_and_rejected_total() -> None:
 
     output = _render(_ctx(state=state), _publisher(), ExporterHealth())
 
-    assert "kafka_backlog_drain_exporter_state_capacity_limit 2.0" in output
-    assert "kafka_backlog_drain_exporter_state_capacity_exceeded 1.0" in output
-    assert "kafka_backlog_drain_exporter_state_capacity_rejected_total 2.0" in output
+    assert "kafka_lag_age_exporter_state_capacity_limit 2.0" in output
+    assert "kafka_lag_age_exporter_state_capacity_exceeded 1.0" in output
+    assert "kafka_lag_age_exporter_state_capacity_rejected_total 2.0" in output
 
 
 def test_configured_value_passthroughs() -> None:
@@ -348,11 +350,11 @@ def test_configured_value_passthroughs() -> None:
         ExporterHealth(),
     )
 
-    assert "kafka_backlog_drain_exporter_collection_interval_seconds 20.0" in output
-    assert "kafka_backlog_drain_exporter_maximum_acceptable_pair_skew_seconds 45.0" in output
-    assert "kafka_backlog_drain_exporter_snapshot_grace_seconds 6.0" in output
-    assert "kafka_backlog_drain_exporter_lag_age_max_history_seconds 7200.0" in output
-    assert "kafka_backlog_drain_exporter_watermark_history_entries 2.0" in output
+    assert "kafka_lag_age_exporter_collection_interval_seconds 20.0" in output
+    assert "kafka_lag_age_exporter_maximum_acceptable_pair_skew_seconds 45.0" in output
+    assert "kafka_lag_age_exporter_snapshot_grace_seconds 6.0" in output
+    assert "kafka_lag_age_exporter_max_history_seconds 7200.0" in output
+    assert "kafka_lag_age_exporter_watermark_history_entries 2.0" in output
     assert "progress_window_seconds" not in output
     assert "max_drain_time_seconds" not in output
 
@@ -369,7 +371,7 @@ def test_remaining_counters() -> None:
 
     output = _render(_ctx(state=state, cycle_state=cycle_state), _publisher(), health)
 
-    assert "kafka_backlog_drain_exporter_offsets_topic_records_processed_total 500.0" in output
-    assert "kafka_backlog_drain_exporter_decoder_errors_total 3.0" in output
-    assert "kafka_backlog_drain_exporter_collection_failures_total 4.0" in output
-    assert "kafka_backlog_drain_exporter_skewed_samples_total 2.0" in output
+    assert "kafka_lag_age_exporter_offsets_topic_records_processed_total 500.0" in output
+    assert "kafka_lag_age_exporter_decoder_errors_total 3.0" in output
+    assert "kafka_lag_age_exporter_collection_failures_total 4.0" in output
+    assert "kafka_lag_age_exporter_skewed_samples_total 2.0" in output

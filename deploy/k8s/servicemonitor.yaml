@@ -1,17 +1,17 @@
 # Example ServiceMonitor (requires the Prometheus Operator CRD): scrapes
 # /metrics over mTLS, presenting the Prometheus client certificate from Secret
-# "backlog-drain-exporter-prometheus-client-tls" and verifying the server against the
+# "kafka-lag-age-exporter-prometheus-client-tls" and verifying the server against the
 # same CA bundle mounted into the exporter as METRICS_CLIENT_CA_FILE's peer.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: backlog-drain-exporter
+  name: kafka-lag-age-exporter
   labels:
-    app.kubernetes.io/name: backlog-drain-exporter
+    app.kubernetes.io/name: kafka-lag-age-exporter
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: backlog-drain-exporter
+      app.kubernetes.io/name: kafka-lag-age-exporter
   endpoints:
     - port: metrics
       path: /metrics
@@ -19,16 +19,16 @@ spec:
       tlsConfig:
         cert:
           secret:
-            name: backlog-drain-exporter-prometheus-client-tls
+            name: kafka-lag-age-exporter-prometheus-client-tls
             key: tls.crt
         keySecret:
-          name: backlog-drain-exporter-prometheus-client-tls
+          name: kafka-lag-age-exporter-prometheus-client-tls
           key: tls.key
         ca:
           secret:
-            name: backlog-drain-exporter-metrics-ca
+            name: kafka-lag-age-exporter-metrics-ca
             key: ca.crt
         # Prometheus connects to the pod IP, which no certificate can list: verify this
         # fixed name instead, which the server certificate must carry as a DNS SAN.
-        serverName: backlog-drain-exporter
+        serverName: kafka-lag-age-exporter
         insecureSkipVerify: false

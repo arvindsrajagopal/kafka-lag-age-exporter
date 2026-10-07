@@ -2,12 +2,12 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: backlog-drain-exporter
+  name: kafka-lag-age-exporter
   labels:
-    app.kubernetes.io/name: backlog-drain-exporter
+    app.kubernetes.io/name: kafka-lag-age-exporter
 spec:
   selector:
-    app.kubernetes.io/name: backlog-drain-exporter
+    app.kubernetes.io/name: kafka-lag-age-exporter
   ports:
     - name: metrics
       port: 9443

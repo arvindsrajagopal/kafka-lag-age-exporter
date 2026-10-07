@@ -21,9 +21,9 @@ from confluent_kafka import Consumer, ConsumerGroupTopicPartitions, TopicPartiti
 from confluent_kafka.admin import AdminClient, NewTopic
 from prometheus_client import CollectorRegistry, generate_latest
 
-from backlog_drain_exporter import __main__ as main_module
-from backlog_drain_exporter import cycle, metrics, offsets_stream
-from backlog_drain_exporter.config import Settings, build_kafka_client_properties
+from kafka_lag_age_exporter import __main__ as main_module
+from kafka_lag_age_exporter import cycle, metrics, offsets_stream
+from kafka_lag_age_exporter.config import Settings, build_kafka_client_properties
 
 PARTITIONS_PER_TOPIC = 50
 MAX_PARTITIONS_PER_CREATE = 5000  # per CreateTopics request; 5,000 is known to be accepted

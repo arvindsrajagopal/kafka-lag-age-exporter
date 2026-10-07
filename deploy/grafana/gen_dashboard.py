@@ -1,4 +1,4 @@
-"""Generates backlog-drain.json, the importable Grafana dashboard. Run from the repo
+"""Generates lag-age.json, the importable Grafana dashboard. Run from the repo
 root: .venv/bin/python deploy/grafana/gen_dashboard.py. With `--interval SECONDS` (an exporter
 running a non-default COLLECTION_INTERVAL_SECONDS) it prints a dashboard tuned to it instead.
 
@@ -24,7 +24,7 @@ STEP = "1m"  # over-time charts: 4x the default collection interval, bounding qu
 LINE_STYLE = {"lineWidth": 2, "showPoints": "never"}
 # Lag age reads in collection-interval steps and errs high, so a healthy group reads 0 or a step
 # or two: up to four intervals (1 min at the default 15 s) is healthy. Values the exporter flags
-# as lower bounds (lag_age_capped) are marked "(at least)" from the metric itself, so the marking
+# as lower bounds (kafka_lag_age_capped) are marked "(at least)" from the metric itself, so the marking
 # holds for any LAG_AGE_MAX_HISTORY_SECONDS and also after an exporter restart.
 MINUTE = 60
 HOUR = 3600
@@ -205,8 +205,8 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 row("Lag age", 0)
 p = panel("bargauge", f"Current lag age (worst {TOP})",
           [{"expr": "sort_desc({})".format(marked(
-              f"topk({TOP}, {selected('kafka_backlog_drain_topic_lag_age_seconds')})",
-              "kafka_backlog_drain_topic_lag_age_capped", PAIR_KEY)),
+              f"topk({TOP}, {selected('kafka_lag_age_topic_seconds')})",
+              "kafka_lag_age_topic_capped", PAIR_KEY)),
             "legendFormat": PAIR_LEGEND + "{{bound}}", "instant": True}],
           (0, 1, 8, 10), unit="s",
           description="How long each group/topic's worst partition has been behind its topic's "
@@ -236,10 +236,10 @@ def lag_age_trend(title: str, metric: str, capped: str, by: str, pos: Pos, descr
 
 
 lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
-              "kafka_backlog_drain_topic_lag_age_seconds",
-              "kafka_backlog_drain_topic_lag_age_capped", PAIR_KEY, (8, 1, 16, 10),
+              "kafka_lag_age_topic_seconds",
+              "kafka_lag_age_topic_capped", PAIR_KEY, (8, 1, 16, 10),
               "Lag age per group/topic.", PAIR_LEGEND)
-TOPIC_LAG = "kafka_backlog_drain_topic_offset_lag"
+TOPIC_LAG = "kafka_lag_age_topic_offset_lag"
 trend(f"Offset lag per group/topic (worst {TOP})",
       top_over_range(f"{TOPIC_LAG}{{{SEL}}}", worst(TOPIC_LAG), PAIR_KEY),
       (0, 11, 24, 8), "short",
@@ -251,23 +251,23 @@ trend(f"Offset lag per group/topic (worst {TOP})",
 # 2. Per partition (collapsed) -----------------------------------------------------------------
 inner = row("Per partition (drill down)", 19, collapsed=True)
 lag_age_trend(f"Lag age per partition (worst {TOP}; grey zone = healthy)",
-              "kafka_backlog_drain_lag_age_seconds", "kafka_backlog_drain_lag_age_capped", KEY,
+              "kafka_lag_age_seconds", "kafka_lag_age_capped", KEY,
               (0, 20, 12, 9), "Per-partition lag age.",
               "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
-KEY_LAG = "kafka_backlog_drain_offset_lag"
+KEY_LAG = "kafka_lag_age_offset_lag"
 trend(f"Offset lag per partition (worst {TOP})",
       top_over_range(f"{KEY_LAG}{{{SEL}}}", worst(KEY_LAG), KEY),
       (12, 20, 12, 9), "short", "Per-partition raw backlog." + LAG_GAP_NOTE + PEAK_NOTE,
       "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
 # One top 100 by lag age (with state attached via group_left), and the backlog and "at least" flag
 # of exactly those keys (`and on`), so every query has the same rows and the merge lines them up.
-WORST = f"topk(100, {selected('kafka_backlog_drain_lag_age_seconds')})"
-WITH_STATE = f" * on({KEY}) group_left(state) (kafka_backlog_drain_state{{{SEL}}} == 1)"
+WORST = f"topk(100, {selected('kafka_lag_age_seconds')})"
+WITH_STATE = f" * on({KEY}) group_left(state) (kafka_lag_age_state{{{SEL}}} == 1)"
 p = panel("table", "Per-partition state, backlog and lag age (worst 100 by lag age)",
           [{"expr": f"({WORST}){WITH_STATE}", "instant": True, "format": "table"},
-           {"expr": f"(kafka_backlog_drain_offset_lag{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
+           {"expr": f"(kafka_lag_age_offset_lag{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
             "instant": True, "format": "table"},
-           {"expr": f"(kafka_backlog_drain_lag_age_capped{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
+           {"expr": f"(kafka_lag_age_capped{{{SEL}}} and on({KEY}) {WORST}){WITH_STATE}",
             "instant": True, "format": "table"}],
           (0, 29, 24, 10), into=inner,
           description="Per-partition state, backlog and lag age; the 'at least' column marks "
@@ -299,13 +299,13 @@ SHARD_NOTE_DOWN = SHARD_NOTE + " An exporter that stopped answering scrapes show
 # An exporter whose scrape fails has no series at all, so min() alone would skip it: count any
 # instance that reported exporter metrics in the last hour and is now down (Prometheus `up`) as 0.
 DOWN = (f"(up{{{EXP}}} == 0 and on(instance) "
-        f"last_over_time(kafka_backlog_drain_exporter_ready{{{EXP}}}[1h]))")
-status_stat("Exporter", f"min(kafka_backlog_drain_exporter_ready{{{EXP}}} or on(instance) {DOWN})",
+        f"last_over_time(kafka_lag_age_exporter_ready{{{EXP}}}[1h]))")
+status_stat("Exporter", f"min(kafka_lag_age_exporter_ready{{{EXP}}} or on(instance) {DOWN})",
             "Ready", "Not ready",
             (0, 21, 4, 3), "Not ready: bootstrap replay still running, the last collection cycle "
             "failed, collection is overdue (over 2 × COLLECTION_INTERVAL_SECONDS), or an exporter "
             "that reported in the last hour no longer answers scrapes." + SHARD_NOTE, inner)
-status_stat("Lag metrics", f"min(kafka_backlog_drain_exporter_business_metrics_available{{{EXP}}})",
+status_stat("Lag metrics", f"min(kafka_lag_age_exporter_business_metrics_available{{{EXP}}})",
             "Publishing", "Withheld", (4, 21, 4, 3),
             "The lag age, backlog and state series." + SHARD_NOTE_DOWN + " Withheld: nothing valid to publish right now: "
             "bootstrap still running, no groups monitored, no valid partition this cycle, or a "
@@ -313,7 +313,7 @@ status_stat("Lag metrics", f"min(kafka_backlog_drain_exporter_business_metrics_a
             "With FAIL_CLOSED=false the last snapshot stays published for up to "
             "SNAPSHOT_GRACE_SECONDS after a failure.", inner)
 p = panel("stat", "Last collection cycle",
-          [{"expr": f"max by (outcome) (kafka_backlog_drain_exporter_last_collection_outcome{{{EXP}}}) == 1",
+          [{"expr": f"max by (outcome) (kafka_lag_age_exporter_last_collection_outcome{{{EXP}}}) == 1",
             "legendFormat": "{{outcome}}", "instant": True}], (8, 21, 4, 3), into=inner,
           description="success: every barrier and watermark request succeeded (excessive skew or a "
                       "decode error can still mark single partitions stale). partial: some failed; affected "
@@ -327,8 +327,8 @@ p["options"] = {"colorMode": "none", "graphMode": "none", "textMode": "name",
 p = panel("stat", "Untrusted partitions",
           # 0 only once bootstrap is complete: before that the state series do not exist yet, and
           # "0 untrusted" would claim a certainty the exporter does not have.
-          [{"expr": f'count(kafka_backlog_drain_state{{{SEL},state!="ok"}}) or (vector(0) and on() '
-                    f'min(kafka_backlog_drain_exporter_bootstrap_complete{{{EXP}}}) == 1)',
+          [{"expr": f'count(kafka_lag_age_state{{{SEL},state!="ok"}}) or (vector(0) and on() '
+                    f'min(kafka_lag_age_exporter_bootstrap_complete{{{EXP}}}) == 1)',
             "instant": True}],
           (12, 21, 4, 3), into=inner,
           description="Group-partitions whose values are stale, warming up, reset or unavailable. "
@@ -338,32 +338,32 @@ p["fieldConfig"]["defaults"].update({"thresholds": thresholds(("green", None), (
 p["fieldConfig"]["defaults"]["noValue"] = "Not known yet"
 p["options"] = {"colorMode": "background", "graphMode": "none", "text": {"valueSize": STAT_TEXT}}
 p = panel("timeseries", "Collection errors (recent window)",
-          [{"expr": f"sum by (error_class) (increase(kafka_backlog_drain_exporter_collection_errors_total{{{EXP}}}[$__rate_interval])) > 0",
+          [{"expr": f"sum by (error_class) (increase(kafka_lag_age_exporter_collection_errors_total{{{EXP}}}[$__rate_interval])) > 0",
             "legendFormat": "{{error_class}}"}], (16, 21, 8, 7), into=inner,
           description=ERROR_ACTIONS)
 p["fieldConfig"]["defaults"].update({"noValue": "No errors", "min": 0, "decimals": 0,
                                      "custom": {"drawStyle": "bars", "fillOpacity": 60,
                                                 "lineWidth": 1}})
 p = panel("table", "Untrusted partitions: which and why (first 100)",
-          [{"expr": f'topk(100, kafka_backlog_drain_state{{{SEL},state!="ok"}} == 1)', "instant": True,
+          [{"expr": f'topk(100, kafka_lag_age_state{{{SEL},state!="ok"}} == 1)', "instant": True,
             "format": "table"}], (0, 24, 16, 4), into=inner,
           transformations=[{"id": "organize", "options": {
               "excludeByName": {"Time": True, "Value": True, "__name__": True, "instance": True,
                                 "job": True}}}])
 p["fieldConfig"]["defaults"]["noValue"] = ("None: every partition is ok (or bootstrap still "
                                            "running: see Bootstrap below)")
-status_stat("Bootstrap", f"min(kafka_backlog_drain_exporter_bootstrap_complete{{{EXP}}})", "Complete",
+status_stat("Bootstrap", f"min(kafka_lag_age_exporter_bootstrap_complete{{{EXP}}})", "Complete",
             "Replaying", (0, 28, 8, 3),
             "Replay of __consumer_offsets finished (every partition caught up once)." + SHARD_NOTE_DOWN,
             inner)
 p = panel("stat", "Bootstrap progress",
-          [{"expr": f"min(kafka_backlog_drain_exporter_bootstrap_progress_ratio{{{EXP}}})", "instant": True}],
+          [{"expr": f"min(kafka_lag_age_exporter_bootstrap_progress_ratio{{{EXP}}})", "instant": True}],
           (8, 28, 8, 3), unit="percentunit", into=inner)
 p["options"] = {"graphMode": "none", "text": {"valueSize": STAT_TEXT}}
 p = panel("stat", "Monitored",
-          [{"expr": f"sum(kafka_backlog_drain_exporter_groups_monitored{{{EXP}}})",
+          [{"expr": f"sum(kafka_lag_age_exporter_groups_monitored{{{EXP}}})",
             "legendFormat": "groups", "instant": True},
-           {"expr": f"sum(kafka_backlog_drain_exporter_group_partitions_monitored{{{EXP}}})",
+           {"expr": f"sum(kafka_lag_age_exporter_group_partitions_monitored{{{EXP}}})",
             "legendFormat": "group-partitions", "instant": True}], (16, 28, 8, 3), into=inner,
           description="Summed over the selected exporters. Group-partitions are exact; with shards "
                       "split by topic, a group read on two shards counts once per shard.")
@@ -371,11 +371,11 @@ p["fieldConfig"]["defaults"].update({"color": {"mode": "fixed", "fixedColor": "t
 p["options"] = {"graphMode": "none", "textMode": "value_and_name", "colorMode": "value",
                 "orientation": "horizontal", "text": {"valueSize": STAT_TEXT, "titleSize": 12}}
 panel("timeseries", "Freshness: worst age and skew (recent window)",
-      [{"expr": f"max(max_over_time(kafka_backlog_drain_exporter_max_committed_offset_age_seconds{{{EXP}}}[$__rate_interval]))",
+      [{"expr": f"max(max_over_time(kafka_lag_age_exporter_max_committed_offset_age_seconds{{{EXP}}}[$__rate_interval]))",
         "legendFormat": "committed-offset view age"},
-       {"expr": f"max(max_over_time(kafka_backlog_drain_exporter_max_watermark_age_seconds{{{EXP}}}[$__rate_interval]))",
+       {"expr": f"max(max_over_time(kafka_lag_age_exporter_max_watermark_age_seconds{{{EXP}}}[$__rate_interval]))",
         "legendFormat": "watermark age"},
-       {"expr": f"max(max_over_time(kafka_backlog_drain_exporter_max_pair_skew_seconds{{{EXP}}}[$__rate_interval]))",
+       {"expr": f"max(max_over_time(kafka_lag_age_exporter_max_pair_skew_seconds{{{EXP}}}[$__rate_interval]))",
         "legendFormat": "pair skew"}],
       (0, 31, 12, 6), into=inner, fieldConfig={"defaults": {"unit": "s", "custom": LINE_STYLE},
                                                          "overrides": []},
@@ -383,9 +383,9 @@ panel("timeseries", "Freshness: worst age and skew (recent window)",
                   "shows the worst in each window. Partitions go stale when pair skew exceeds "
                   "MAX_PAIR_SKEW_SECONDS.")
 panel("timeseries", "Cycle and watermark phase duration (p95)",
-      [{"expr": f"histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_collection_duration_seconds_bucket{{{EXP}}}[5m])))",
+      [{"expr": f"histogram_quantile(0.95, sum by (le) (rate(kafka_lag_age_exporter_collection_duration_seconds_bucket{{{EXP}}}[5m])))",
         "legendFormat": "collection cycle"},
-       {"expr": f"histogram_quantile(0.95, sum by (le) (rate(kafka_backlog_drain_exporter_watermark_phase_duration_seconds_bucket{{{EXP}}}[5m])))",
+       {"expr": f"histogram_quantile(0.95, sum by (le) (rate(kafka_lag_age_exporter_watermark_phase_duration_seconds_bucket{{{EXP}}}[5m])))",
         "legendFormat": "watermark phase"}], (12, 31, 12, 6), into=inner,
       fieldConfig={"defaults": {"unit": "s", "custom": LINE_STYLE}, "overrides": []},
       description="Should stay well under COLLECTION_INTERVAL_SECONDS; a cycle that overruns "
@@ -400,10 +400,10 @@ dashboard = {
         {"type": "panel", "id": "table", "name": "Table", "version": ""},
         {"type": "panel", "id": "timeseries", "name": "Time series", "version": ""},
     ],
-    "uid": "kafka-backlog-drain",
+    "uid": "kafka-lag-age",
     "title": "Kafka consumer backlog and lag age",
-    "description": "Lag age, backlog and exporter health from backlog-drain-exporter.",
-    "tags": ["kafka", "backlog-drain"],
+    "description": "Lag age, backlog and exporter health from kafka-lag-age-exporter.",
+    "tags": ["kafka", "lag-age"],
     "timezone": "browser",
     "schemaVersion": 39,
     "version": 1,
@@ -419,19 +419,19 @@ dashboard = {
     "templating": {"list": [
         {"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus",
          "refresh": 1, "current": {}, "hide": 0, "includeAll": False, "multi": False},
-        variable("instance", "Exporter", "label_values(kafka_backlog_drain_exporter_ready, instance)"),
+        variable("instance", "Exporter", "label_values(kafka_lag_age_exporter_ready, instance)"),
         variable("cluster", "Cluster",
-                 'label_values(kafka_backlog_drain_topic_offset_lag{instance=~"$instance"}, cluster)'),
+                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance"}, cluster)'),
         variable("group", "Consumer group",
-                 'label_values(kafka_backlog_drain_topic_offset_lag{instance=~"$instance",cluster=~"$cluster"}, consumer_group)'),
+                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance",cluster=~"$cluster"}, consumer_group)'),
         variable("topic", "Topic",
-                 'label_values(kafka_backlog_drain_topic_offset_lag{instance=~"$instance",cluster=~"$cluster",'
+                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance",cluster=~"$cluster",'
                  'consumer_group=~"$group"}, topic)'),
     ]},
     "panels": panels,
 }
 
-OUT = Path(__file__).with_name("backlog-drain.json")
+OUT = Path(__file__).with_name("lag-age.json")
 
 
 def render() -> str:

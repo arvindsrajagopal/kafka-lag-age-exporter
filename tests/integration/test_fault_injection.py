@@ -15,7 +15,7 @@ from confluent_kafka import KafkaException
 from confluent_kafka.admin import AdminClient
 from conftest import bootstrap, produce_records, profile
 
-from backlog_drain_exporter import watermarks
+from kafka_lag_age_exporter import watermarks
 
 pytestmark = pytest.mark.integration
 

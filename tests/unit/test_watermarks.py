@@ -10,8 +10,8 @@ import pytest
 from confluent_kafka import IsolationLevel, KafkaError, KafkaException, TopicPartition
 from confluent_kafka.admin import OffsetSpec
 
-from backlog_drain_exporter import watermarks
-from backlog_drain_exporter.clock import ClockReading
+from kafka_lag_age_exporter import watermarks
+from kafka_lag_age_exporter.clock import ClockReading
 
 _GENEROUS_DEADLINE = 60.0
 

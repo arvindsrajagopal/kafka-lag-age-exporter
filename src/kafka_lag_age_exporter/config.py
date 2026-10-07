@@ -272,7 +272,7 @@ def _load_metrics_listener(env: Mapping[str, str]) -> tuple[str, int, str, str, 
 
 _KAFKA_ENV_PREFIX = "KAFKA_"
 _KAFKA_PROPERTIES_FILE_ENV = "KAFKA_PROPERTIES_FILE"
-_DEFAULT_KAFKA_CLIENT_ID = "backlog-drain-exporter"
+_DEFAULT_KAFKA_CLIENT_ID = "kafka-lag-age-exporter"
 
 _SASL_USER_PASS_MECHANISMS = frozenset({"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"})
 
@@ -430,7 +430,7 @@ def build_kafka_client_properties(
 def load_settings(env: Mapping[str, str]) -> Settings:
     """Parse and validate every setting; raises `ConfigError` on the first problem."""
     cluster_name = _require(env, "CLUSTER_NAME")
-    monitoring_group_id = env.get("MONITORING_GROUP_ID", f"backlog-drain-exporter-{cluster_name}")
+    monitoring_group_id = env.get("MONITORING_GROUP_ID", f"kafka-lag-age-exporter-{cluster_name}")
 
     interval, catchup_timeout, deadline, request_timeout_ms = _load_timing(env)
     batch_size, batches_in_flight = _load_watermark_limits(env)

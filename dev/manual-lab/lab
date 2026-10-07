@@ -19,7 +19,7 @@ num_ok() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "expected a number, got '$1
 annotate() {  # best effort: a marker at "now" on the shipped dashboard (and, by tag, Lab load)
   local body  # built by json.dumps, so any text is escaped correctly
   if ! body=$("$ROOT/.venv/bin/python" -c 'import json, sys
-print(json.dumps({"dashboardUID": "kafka-backlog-drain", "tags": ["lab"], "text": sys.argv[1]}))' "$*"); then
+print(json.dumps({"dashboardUID": "kafka-lag-age", "tags": ["lab"], "text": sys.argv[1]}))' "$*"); then
     echo "done: $* (no dashboard marker: run 'make setup' for .venv)"; return 0
   fi
   curl -s -m 3 -u admin:admin -H 'Content-Type: application/json' -X POST "$GRAFANA/api/annotations" \
@@ -51,7 +51,7 @@ acl_args() {
   case "$1" in
     exporter-offsets) echo "--allow-principal User:exporter --operation Read --topic __consumer_offsets" ;;
     # One prefixed binding for every shard's MONITORING_GROUP_ID (README "Scaling and tuning").
-    exporter-group)   echo "--allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group backlog-drain-exporter-lab-" ;;
+    exporter-group)   echo "--allow-principal User:exporter --operation Describe --resource-pattern-type prefixed --group kafka-lag-age-exporter-lab-" ;;
     exporter-topics)  echo "--allow-principal User:exporter --operation Describe --topic *" ;;
     *) die "unknown ACL '$1' (exporter-offsets | exporter-group | exporter-topics)" ;;
   esac

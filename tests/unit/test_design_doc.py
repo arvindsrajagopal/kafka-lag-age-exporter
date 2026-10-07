@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from test_dashboard import _METRIC, _base_name, _exported_metric_names
 
-from backlog_drain_exporter import config, metrics
+from kafka_lag_age_exporter import config, metrics
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DOCS = {"docs/design.md": 6, "README.md": 8}  # each document's minimum stated defaults

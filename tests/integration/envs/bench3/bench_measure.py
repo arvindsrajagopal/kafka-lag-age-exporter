@@ -17,7 +17,7 @@ from typing import Any
 from confluent_kafka import Consumer, TopicPartition
 from confluent_kafka.admin import AdminClient
 
-from backlog_drain_exporter import cycle
+from kafka_lag_age_exporter import cycle
 
 ROOT = Path(__file__).resolve().parents[4]
 ENV = "bench3"

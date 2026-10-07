@@ -92,7 +92,7 @@ sequenceDiagram
    this is retried every interval; the process never exits for it) and replayed. Cycles run but
    publish no business values until every partition has passed the barrier once.
 4. Histories start empty. A key at the end reads 0 at once; a lagging key is `warmup` for one
-   cycle, then reads "at least" values (`lag_age_capped` 1) that grow until the history reaches
+   cycle, then reads "at least" values (`kafka_lag_age_capped` 1) that grow until the history reaches
    back to when it fell behind.
 
 **Ready** means bootstrap is complete, the last cycle was not a complete failure, and it finished
@@ -101,7 +101,7 @@ cycle-scheduler thread and the metrics listener each beat within `max(60 s, 3 ×
 Kafka being down never fails `/healthz`. A restart loses every watermark history.
 
 ## 4. Per-partition states
-Each key gets one state per cycle (`kafka_backlog_drain_state`); the first condition that holds
+Each key gets one state per cycle (`kafka_lag_age_state`); the first condition that holds
 wins:
 
 | Order | Condition | State | Published |

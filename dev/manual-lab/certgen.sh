@@ -11,7 +11,7 @@ cd "$DIR"
 
 if [ ! -f ca.pem ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -keyout ca-key.pem -out ca.pem -days "$DAYS" \
-    -subj "/CN=backlog-lab-ca" 2>/dev/null
+    -subj "/CN=lag-age-lab-ca" 2>/dev/null
 fi
 
 issue() {  # issue <file-name> <common-name> [subjectAltName]

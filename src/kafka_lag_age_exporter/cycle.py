@@ -13,11 +13,11 @@ from enum import StrEnum
 from confluent_kafka import Consumer
 from confluent_kafka.admin import AdminClient
 
-from backlog_drain_exporter.barrier import BarrierResult, BarrierState, run_barrier
-from backlog_drain_exporter.clock import ClockReading
-from backlog_drain_exporter.clock import now as clock_now
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.engine import (
+from kafka_lag_age_exporter.barrier import BarrierResult, BarrierState, run_barrier
+from kafka_lag_age_exporter.clock import ClockReading
+from kafka_lag_age_exporter.clock import now as clock_now
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.engine import (
     KeyDiagnostics,
     KeyState,
     LagAgeInputs,
@@ -26,8 +26,8 @@ from backlog_drain_exporter.engine import (
     aggregate_lag_age,
     evaluate_lag_age,
 )
-from backlog_drain_exporter.state import StreamState, WatermarkHistory
-from backlog_drain_exporter.watermarks import (
+from kafka_lag_age_exporter.state import StreamState, WatermarkHistory
+from kafka_lag_age_exporter.watermarks import (
     TopicPartitionKey,
     WatermarkCollectorState,
     WatermarkFailure,

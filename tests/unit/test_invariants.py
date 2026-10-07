@@ -12,19 +12,19 @@ from hypothesis import given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
-from backlog_drain_exporter import barrier as barrier_mod
-from backlog_drain_exporter import offsets_stream
-from backlog_drain_exporter.config import Settings
-from backlog_drain_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, Publisher
-from backlog_drain_exporter.engine import (
+from kafka_lag_age_exporter import barrier as barrier_mod
+from kafka_lag_age_exporter import offsets_stream
+from kafka_lag_age_exporter.config import Settings
+from kafka_lag_age_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, Publisher
+from kafka_lag_age_exporter.engine import (
     KeyState,
     LagAgeInputs,
     LagAgeResult,
     aggregate_lag_age,
     evaluate_lag_age,
 )
-from backlog_drain_exporter.log import JsonFormatter, is_secret_field, redact_fields
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter.log import JsonFormatter, is_secret_field, redact_fields
+from kafka_lag_age_exporter.state import StreamState
 
 _MAX_PAIR_SKEW_SECONDS = 30.0
 _MAX_HISTORY_SECONDS = 43_200.0

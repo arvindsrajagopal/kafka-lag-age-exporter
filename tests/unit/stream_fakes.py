@@ -8,8 +8,8 @@ from typing import Any
 
 from confluent_kafka import KafkaError, TopicPartition
 
-from backlog_drain_exporter import offsets_stream
-from backlog_drain_exporter.config import Settings
+from kafka_lag_age_exporter import offsets_stream
+from kafka_lag_age_exporter.config import Settings
 
 
 class FakeTopicMetadata:

@@ -23,8 +23,8 @@ from conftest import (
     unique,
 )
 
-from backlog_drain_exporter import barrier, offsets_stream
-from backlog_drain_exporter.config import Settings, build_kafka_client_properties
+from kafka_lag_age_exporter import barrier, offsets_stream
+from kafka_lag_age_exporter.config import Settings, build_kafka_client_properties
 
 pytestmark = pytest.mark.integration
 

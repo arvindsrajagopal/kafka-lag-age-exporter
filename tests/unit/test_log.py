@@ -7,7 +7,7 @@ import logging
 
 import pytest
 
-from backlog_drain_exporter.log import (
+from kafka_lag_age_exporter.log import (
     JsonFormatter,
     configure_logging,
     is_secret_field,

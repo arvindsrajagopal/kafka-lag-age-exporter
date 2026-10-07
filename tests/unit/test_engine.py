@@ -7,14 +7,14 @@ from collections.abc import Sequence
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from backlog_drain_exporter.engine import (
+from kafka_lag_age_exporter.engine import (
     KeyState,
     LagAgeInputs,
     LagAgeResult,
     aggregate_lag_age,
     evaluate_lag_age,
 )
-from backlog_drain_exporter.state import HistoryLimits, WatermarkHistory
+from kafka_lag_age_exporter.state import HistoryLimits, WatermarkHistory
 
 TEN = 10 * 3600.0  # 10:00:00 in seconds
 _EXAMPLE = ([1000, 1100, 1200, 1300], [TEN, TEN + 15, TEN + 30, TEN + 45])

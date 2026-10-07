@@ -7,7 +7,7 @@ annotation (tag `lab`).
 
 The exporter runs sharded, as the README's "Scaling and tuning" section describes: `exporter-a` and
 `exporter-b` share `CLUSTER_NAME=lab`, have disjoint `GROUP_ALLOWLIST`s and their own
-`MONITORING_GROUP_ID` and `client.id` (one prefixed ACL, `backlog-drain-exporter-lab-`, covers
+`MONITORING_GROUP_ID` and `client.id` (one prefixed ACL, `kafka-lag-age-exporter-lab-`, covers
 both groups). `analytics` (shard b) reads `orders`, like shard a's `orders-processor`.
 
 | Shard | Groups | Group-partitions |
@@ -39,11 +39,11 @@ dev/manual-lab/lab down    # or: make lab-down (deletes cluster data; keeps cert
 ## Dashboards
 
 - **Home: "Kafka consumer backlog and lag age"** is the dashboard users import, tuned to the
-  lab's 5 s interval (healthy under 20 s) as `grafana/backlog-drain-lab.json`, mounted read-only
+  lab's 5 s interval (healthy under 20 s) as `grafana/lag-age-lab.json`, mounted read-only
   (layout: `deploy/grafana/README.md`). Leave Exporter on "All" to see both shards; values are raw
   and closely match `./lab describe <group>`. Change it in `deploy/grafana/gen_dashboard.py`,
   never in the lab, then regenerate both copies: run the generator, and again with
-  `--interval 5 > dev/manual-lab/grafana/backlog-drain-lab.json`.
+  `--interval 5 > dev/manual-lab/grafana/lag-age-lab.json`.
 - **"Lab load"** (lab only, from `dev/manual-lab/gen_dashboard.py`): the generator's produce and consume rates.
 
 Both show every `./lab` action as a marker.

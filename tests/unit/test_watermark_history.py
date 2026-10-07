@@ -7,8 +7,8 @@ from itertools import pairwise
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from backlog_drain_exporter.config import lag_age_history_entry_bound
-from backlog_drain_exporter.state import HistoryLimits, StreamState, WatermarkHistory
+from kafka_lag_age_exporter.config import lag_age_history_entry_bound
+from kafka_lag_age_exporter.state import HistoryLimits, StreamState, WatermarkHistory
 
 _DEFAULTS = HistoryLimits()
 _SMALL = HistoryLimits(fine_history_seconds=60, coarse_step_seconds=30, max_history_seconds=300)

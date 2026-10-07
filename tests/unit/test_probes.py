@@ -6,7 +6,7 @@ from __future__ import annotations
 import http.client
 from dataclasses import dataclass
 
-from backlog_drain_exporter.probes import (
+from kafka_lag_age_exporter.probes import (
     Heartbeat,
     MonitoredThread,
     ProbeServer,

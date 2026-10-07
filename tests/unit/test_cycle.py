@@ -16,9 +16,9 @@ from cycle_fakes import (
     ok_future,
 )
 
-from backlog_drain_exporter import cycle
-from backlog_drain_exporter.engine import KeyState
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter import cycle
+from kafka_lag_age_exporter.engine import KeyState
+from kafka_lag_age_exporter.state import StreamState
 
 
 def _prior_cut(state: StreamState, group: str, topic: str, partition: int) -> None:

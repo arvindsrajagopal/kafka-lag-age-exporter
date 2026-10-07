@@ -131,9 +131,9 @@ def log_startup_config(env: Mapping[str, str]) -> None:
     confluent_kafka_version = confluent_kafka.version()
     librdkafka_version = confluent_kafka.libversion()[0]
     logger.info(
-        "starting backlog-drain-exporter",
+        "starting kafka-lag-age-exporter",
         extra={
-            "exporter_version": version("backlog-drain-exporter"),
+            "exporter_version": version("kafka-lag-age-exporter"),
             "confluent_kafka_version": confluent_kafka_version,
             "librdkafka_version": librdkafka_version,
             "consumer_properties": log.redact_fields(consumer_properties),

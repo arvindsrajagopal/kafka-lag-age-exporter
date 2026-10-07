@@ -28,9 +28,9 @@ def rate_panel(panel_id, title, expr, legend, x):
 
 
 dashboard = {
-    "uid": "backlog-drain-lab-load",
+    "uid": "lag-age-lab-load",
     "title": "Lab load (manual lab only)",
-    "tags": ["backlog-drain", "lab"],
+    "tags": ["lag-age", "lab"],
     "timezone": "browser",
     "schemaVersion": 39,
     "version": 1,
@@ -41,7 +41,7 @@ dashboard = {
             "title": "Kafka consumer backlog and lag age",
             "type": "link",
             "icon": "dashboard",
-            "url": "/d/kafka-backlog-drain",
+            "url": "/d/kafka-lag-age",
         }
     ],
     "annotations": {

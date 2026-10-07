@@ -9,7 +9,7 @@ from confluent_kafka import TopicPartition
 from conftest import BarrierAdmin
 from stream_fakes import FakeConsumer, commit_message, eof_message, reset_message, stream_context
 
-from backlog_drain_exporter import barrier, offsets_stream
+from kafka_lag_age_exporter import barrier, offsets_stream
 
 
 class _NoQueryConsumer(FakeConsumer):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter.state import StreamState
 
 
 def test_a_new_key_has_no_cut_until_its_partition_passes_the_barrier() -> None:

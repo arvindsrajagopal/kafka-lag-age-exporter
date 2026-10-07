@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from backlog_drain_exporter import __main__ as main_module
-from backlog_drain_exporter.barrier import BarrierState
-from backlog_drain_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, CycleState
-from backlog_drain_exporter.engine import KeyState, LagAgeResult
-from backlog_drain_exporter.log import JsonFormatter
+from kafka_lag_age_exporter import __main__ as main_module
+from kafka_lag_age_exporter.barrier import BarrierState
+from kafka_lag_age_exporter.cycle import BusinessSnapshot, CycleOutcome, CycleResult, CycleState
+from kafka_lag_age_exporter.engine import KeyState, LagAgeResult
+from kafka_lag_age_exporter.log import JsonFormatter
 
 _EXPECTED_FIELDS = {
     "outcome",

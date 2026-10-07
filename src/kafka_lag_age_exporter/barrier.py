@@ -11,8 +11,8 @@ from typing import Any
 from confluent_kafka import IsolationLevel, KafkaException, TopicPartition
 from confluent_kafka.admin import AdminClient, OffsetSpec  # type: ignore[attr-defined]
 
-from backlog_drain_exporter.offsets_stream import OFFSETS_TOPIC
-from backlog_drain_exporter.state import StreamState
+from kafka_lag_age_exporter.offsets_stream import OFFSETS_TOPIC
+from kafka_lag_age_exporter.state import StreamState
 
 _REQUEST_TIMEOUT_SHARE = 0.5  # of the remaining phase budget
 

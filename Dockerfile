@@ -35,11 +35,11 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 # `make image` passes both; a plain `docker build` leaves the revision empty.
 ARG VERSION=0.0.0
 ARG REVISION=
-LABEL org.opencontainers.image.title="backlog-drain-exporter" \
+LABEL org.opencontainers.image.title="kafka-lag-age-exporter" \
       org.opencontainers.image.description="Prometheus exporter for Kafka consumer-group backlog and lag age" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
-ENV BACKLOG_DRAIN_EXPORTER_REVISION="${REVISION}"
+ENV LAG_AGE_EXPORTER_REVISION="${REVISION}"
 
 WORKDIR /app
 USER exporter
@@ -47,4 +47,4 @@ USER exporter
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
     CMD ["python3", "-c", "import os, sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://' + os.environ['PROBE_HOST'] + ':' + os.environ.get('PROBE_PORT', '8080') + '/healthz', timeout=2).status == 200 else 1)"]
 
-ENTRYPOINT ["backlog-drain-exporter"]
+ENTRYPOINT ["kafka-lag-age-exporter"]
