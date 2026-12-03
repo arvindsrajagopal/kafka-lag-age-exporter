@@ -517,3 +517,73 @@ def test_settings_load_once_and_the_skew_warning_is_one_json_line(
     payload = json.loads(skew_lines[0])
     assert payload["level"] == "WARNING"
     assert payload["setting"] == "MAX_PAIR_SKEW_SECONDS"
+
+
+@pytest.mark.parametrize(
+    ("kafka_env", "named", "value"),
+    [
+        ({"KAFKA_SSL_CA_LOCATON": "/x"}, "ssl.ca.locaton", "/x"),
+        ({"KAFKA_SESSION_TIMEOUT_MS": "abc"}, "session.timeout.ms", "abc"),
+        ({"KAFKA_SECURITY_PROTOCOL": "weird"}, "security.protocol", "weird"),
+        ({"KAFKA_FETCH_MAX_BYTES": "-5"}, "fetch.max.bytes", "-5"),
+        (
+            {"KAFKA_SECURITY_PROTOCOL": "ssl", "KAFKA_SSL_CA_LOCATION": "/nonexistent/x"},
+            "ssl.ca.location",
+            "/nonexistent/x",
+        ),
+        (
+            {"KAFKA_ENABLE_SSL_CERTIFICATE_VERIFICATION": "maybe"},
+            "enable.ssl.certificate.verification",
+            "maybe",
+        ),
+    ],
+    ids=["unknown-name", "bad-int", "bad-enum", "out-of-range", "bad-ca-path", "bad-bool"],
+)
+def test_rejected_kafka_property_is_one_json_error_line_and_exit_code_2(
+    kafka_env: dict[str, str],
+    named: str,
+    value: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A property the Kafka client rejects is a config error naming it, never its value."""
+    monkeypatch.setattr(main_module.os, "environ", {**_startup_env(tmp_path), **kafka_env})
+    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(main_module, "serve", lambda *_args: 0)
+
+    assert main_module.main() == 2
+
+    captured = capsys.readouterr()
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    errors = [line for line in lines if line["level"] == "ERROR"]
+    assert len(errors) == 1
+    assert errors[0]["error_class"] == "config"
+    assert named in errors[0]["detail"]
+    assert value not in json.dumps({k: v for k, v in errors[0].items() if k != "timestamp"})
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_rejected_kafka_property_not_named_in_the_message_gets_a_generic_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(main_module.os, "environ", _startup_env(tmp_path))
+    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+
+    def rejecting_admin(_properties: dict[str, str]) -> Any:
+        raise KafkaException(KafkaError(KafkaError._INVALID_ARG, "echoed secret-value"))
+
+    monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: object())
+    monkeypatch.setattr(main_module, "AdminClient", rejecting_admin)
+
+    assert main_module.main() == 2
+
+    captured = capsys.readouterr()
+    errors = [json.loads(line) for line in captured.out.splitlines() if '"ERROR"' in line]
+    assert len(errors) == 1
+    assert errors[0]["detail"] == "a Kafka client property was rejected"
+    assert "secret-value" not in captured.out + captured.err

@@ -439,6 +439,15 @@ def serve(
     return 0
 
 
+def _rejected_property_detail(message: str, names: set[str]) -> str:
+    """Name the configured property the client's error message mentions, never its value."""
+    # Longest first, so `sasl.mechanisms` wins over its prefix `sasl.mechanism`.
+    named = [name for name in sorted(names, key=lambda name: (-len(name), name)) if name in message]
+    if not named:
+        return "a Kafka client property was rejected"
+    return f"Kafka client rejected property {named[0]}"
+
+
 def main() -> int:
     """Load configuration, connect to Kafka, and run until SIGTERM."""
     env = os.environ
@@ -458,8 +467,21 @@ def main() -> int:
         return _CONFIG_ERROR_EXIT_CODE
     logging.getLogger().setLevel(logging.getLevelNamesMapping()[settings.log_level])
     log_startup_config(consumer_properties, admin_properties)
-    consumer = offsets_stream.create_consumer(consumer_properties)
-    admin = AdminClient(dict(admin_properties))
+    try:
+        consumer = offsets_stream.create_consumer(consumer_properties)
+        admin = AdminClient(dict(admin_properties))
+    except KafkaException as exc:
+        # The library's message can echo the rejected value, so only a configured name is logged.
+        names = {*consumer_properties, *admin_properties}
+        logger.error(
+            "invalid configuration",
+            extra={
+                "error_class": "config",
+                "detail": _rejected_property_detail(str(exc), names),
+                "hint": _ERROR_HINTS["config"],
+            },
+        )
+        return _CONFIG_ERROR_EXIT_CODE
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_args: stop.set())
     return serve(settings, consumer, admin, stop)
