@@ -75,29 +75,51 @@ def _parse_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raise ConfigError(f"{name} must be 'true' or 'false', got {raw!r}")
 
 
-def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
-    raw = env.get(name)
-    if raw is None:
-        return default
-    try:
-        return float(raw)
-    except ValueError as exc:
-        raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
-
-
-def _parse_int(env: Mapping[str, str], name: str, default: int) -> int:
-    raw = env.get(name)
-    if raw is None:
-        return default
-    try:
-        return int(raw)
-    except ValueError as exc:
-        raise ConfigError(f"{name} must be an integer, got {raw!r}") from exc
+# Fixed bounds, checked as soon as a setting is parsed. Bounds that depend on other settings
+# are checked where those settings are combined.
+_RANGES: dict[str, tuple[float, float]] = {
+    "COLLECTION_INTERVAL_SECONDS": (5, 60),
+    "WATERMARK_BATCH_SIZE": (100, 50000),
+    "MAX_WATERMARK_BATCHES_IN_FLIGHT": (1, 32),
+}
+_MINIMUMS: dict[str, tuple[str, float]] = {
+    "MAX_GROUP_PARTITIONS": (">", 0),
+    "STATE_GC_CYCLES": (">=", 2),
+}
 
 
 def _check_range(name: str, value: float, low: float, high: float) -> None:
     if not (low <= value <= high):
         raise ConfigError(f"{name} must be between {low} and {high}, got {value}")
+
+
+def _check_bounds(name: str, value: float) -> None:
+    if name in _RANGES:
+        _check_range(name, value, *_RANGES[name])
+    if name in _MINIMUMS:
+        op, low = _MINIMUMS[name]
+        if not (value > low if op == ">" else value >= low):
+            raise ConfigError(f"{name} must be {op} {low}, got {value}")
+
+
+def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
+    raw = env.get(name)
+    try:
+        value = default if raw is None else float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
+    _check_bounds(name, value)
+    return value
+
+
+def _parse_int(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    try:
+        value = default if raw is None else int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}") from exc
+    _check_bounds(name, value)
+    return value
 
 
 def _parse_regex_list(env: Mapping[str, str], name: str) -> tuple[re.Pattern[str], ...]:
@@ -134,7 +156,6 @@ def _load_timing(env: Mapping[str, str]) -> tuple[float, float, float, int]:
     """Interval, catchup timeout, watermark deadline and request timeout, checked to fit
     the cycle budget."""
     interval = _parse_float(env, "COLLECTION_INTERVAL_SECONDS", 15)
-    _check_range("COLLECTION_INTERVAL_SECONDS", interval, 5, 60)
 
     catchup_timeout = _parse_float(env, "OFFSETS_CATCHUP_TIMEOUT_SECONDS", 3)
     _check_range("OFFSETS_CATCHUP_TIMEOUT_SECONDS", catchup_timeout, 1, interval / 3)
@@ -156,14 +177,6 @@ def _load_timing(env: Mapping[str, str]) -> tuple[float, float, float, int]:
             f"WATERMARK_REQUEST_TIMEOUT_MS/1000 ({request_timeout_ms / 1000}) = {budget}"
         )
     return interval, catchup_timeout, deadline, request_timeout_ms
-
-
-def _load_watermark_limits(env: Mapping[str, str]) -> tuple[int, int]:
-    batch_size = _parse_int(env, "WATERMARK_BATCH_SIZE", 5000)
-    _check_range("WATERMARK_BATCH_SIZE", batch_size, 100, 50000)
-    batches_in_flight = _parse_int(env, "MAX_WATERMARK_BATCHES_IN_FLIGHT", 8)
-    _check_range("MAX_WATERMARK_BATCHES_IN_FLIGHT", batches_in_flight, 1, 32)
-    return batch_size, batches_in_flight
 
 
 def _load_pair_skew(env: Mapping[str, str], interval: float) -> tuple[float, bool]:
@@ -232,22 +245,8 @@ def _load_lag_age_history(env: Mapping[str, str], interval: float) -> tuple[floa
     return fine, step, maximum
 
 
-def _load_size_limits(env: Mapping[str, str]) -> tuple[int, int]:
-    max_group_partitions = _parse_int(env, "MAX_GROUP_PARTITIONS", 50000)
-    if not max_group_partitions > 0:
-        raise ConfigError(f"MAX_GROUP_PARTITIONS must be > 0, got {max_group_partitions}")
-    state_gc_cycles = _parse_int(env, "STATE_GC_CYCLES", 20)
-    if not state_gc_cycles >= 2:
-        raise ConfigError(f"STATE_GC_CYCLES must be >= 2, got {state_gc_cycles}")
-    return max_group_partitions, state_gc_cycles
-
-
-_FilterLists = tuple[
-    tuple["re.Pattern[str]", ...],
-    tuple["re.Pattern[str]", ...],
-    tuple["re.Pattern[str]", ...],
-    tuple["re.Pattern[str]", ...],
-]
+_Patterns = tuple["re.Pattern[str]", ...]
+_FilterLists = tuple[_Patterns, _Patterns, _Patterns, _Patterns]
 
 
 def _load_filters(env: Mapping[str, str]) -> _FilterLists:
@@ -256,17 +255,6 @@ def _load_filters(env: Mapping[str, str]) -> _FilterLists:
         _parse_regex_list(env, "GROUP_DENYLIST"),
         _parse_regex_list(env, "TOPIC_ALLOWLIST"),
         _parse_regex_list(env, "TOPIC_DENYLIST"),
-    )
-
-
-def _load_metrics_listener(env: Mapping[str, str]) -> tuple[str, int, str, str, str, float]:
-    return (
-        _require(env, "METRICS_HOST"),
-        _parse_int(env, "METRICS_PORT", 9443),
-        _check_readable_file(env, "METRICS_TLS_CERT_FILE"),
-        _check_readable_file(env, "METRICS_TLS_KEY_FILE"),
-        _check_readable_file(env, "METRICS_CLIENT_CA_FILE"),
-        _parse_float(env, "METRICS_TLS_RELOAD_INTERVAL_SECONDS", 60),
     )
 
 
@@ -433,21 +421,21 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     monitoring_group_id = env.get("MONITORING_GROUP_ID", f"kafka-lag-age-exporter-{cluster_name}")
 
     interval, catchup_timeout, deadline, request_timeout_ms = _load_timing(env)
-    batch_size, batches_in_flight = _load_watermark_limits(env)
+    batch_size = _parse_int(env, "WATERMARK_BATCH_SIZE", 5000)
+    batches_in_flight = _parse_int(env, "MAX_WATERMARK_BATCHES_IN_FLIGHT", 8)
     max_pair_skew, allow_skew_override = _load_pair_skew(env, interval)
     fail_closed, snapshot_grace = _load_failure_mode(env)
-    max_group_partitions, state_gc_cycles = _load_size_limits(env)
+    max_group_partitions = _parse_int(env, "MAX_GROUP_PARTITIONS", 50000)
+    state_gc_cycles = _parse_int(env, "STATE_GC_CYCLES", 20)
     fine_history, coarse_step, max_history = _load_lag_age_history(env, interval)
     group_allowlist, group_denylist, topic_allowlist, topic_denylist = _load_filters(env)
     diagnostic_metrics_enabled = _parse_bool(env, "DIAGNOSTIC_METRICS_ENABLED", False)
-    (
-        metrics_host,
-        metrics_port,
-        metrics_tls_cert_file,
-        metrics_tls_key_file,
-        metrics_client_ca_file,
-        metrics_tls_reload_interval,
-    ) = _load_metrics_listener(env)
+    metrics_host = _require(env, "METRICS_HOST")
+    metrics_port = _parse_int(env, "METRICS_PORT", 9443)
+    metrics_tls_cert_file = _check_readable_file(env, "METRICS_TLS_CERT_FILE")
+    metrics_tls_key_file = _check_readable_file(env, "METRICS_TLS_KEY_FILE")
+    metrics_client_ca_file = _check_readable_file(env, "METRICS_CLIENT_CA_FILE")
+    metrics_tls_reload_interval = _parse_float(env, "METRICS_TLS_RELOAD_INTERVAL_SECONDS", 60)
     probe_host = _require(env, "PROBE_HOST")
     probe_port = _parse_int(env, "PROBE_PORT", 8080)
     log_level = env.get("LOG_LEVEL", "INFO").strip().upper()
