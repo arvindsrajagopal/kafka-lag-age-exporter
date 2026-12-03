@@ -11,18 +11,16 @@ kafka_lag_age_seconds{cluster="prod",consumer_group="orders",partition="0",topic
 Lag age is how long the topic's end has been ahead of the group: about how long ago the producer
 wrote the next record the group still has to process. It is measured from the exporter's own
 high-watermark observations, errs high rather than low, and does not predict catch-up time. The
-exporter is read-only: it learns committed offsets by replaying Kafka's
-internal `__consumer_offsets` topic, asks brokers only for high watermarks, never joins a
-group, never commits, and never reads application records. How it works, with diagrams and
-every timeout: [`docs/design.md`](docs/design.md).
+exporter is read-only: it learns committed offsets by replaying Kafka's internal
+`__consumer_offsets` topic, asks brokers only for high watermarks, never joins a group, never
+commits, and never reads application records. How it works, with diagrams and every timeout:
+[`docs/design.md`](docs/design.md).
 
-**Contents:** [Support](#support-and-affiliation) · [Requirements](#requirements) ·
-[Before you deploy](#before-you-deploy) · [Try it locally](#1-try-it-locally) ·
-[Docker](#2-docker-against-your-cluster) · [Kubernetes](#3-kubernetes) ·
-[Linux systemd](#4-linux-with-systemd) · [macOS](#5-macos-direct-install) ·
-[Development](#6-development) · [Configuration](#configuration) ·
-[Prometheus and probes](#prometheus-and-probes) · [Metrics](#metrics) ·
-[Scaling](#scaling-and-tuning) · [Troubleshooting](#troubleshooting) ·
+**Contents:** [Support](#support-and-affiliation) · [Requirements](#requirements) · [Before you
+deploy](#before-you-deploy) · [Try it locally](#1-try-it-locally) · [Docker](#2-docker-against-your-cluster) ·
+[Kubernetes](#3-kubernetes) · [Linux systemd](#4-linux-with-systemd) · [macOS](#5-macos-direct-install) ·
+[Development](#6-development) · [Configuration](#configuration) · [Prometheus and probes](#prometheus-and-probes) ·
+[Metrics](#metrics) · [Scaling](#scaling-and-tuning) · [Troubleshooting](#troubleshooting) ·
 [Limitations](#known-limitations) · [Upgrading](#upgrading-from-100-names-only)
 
 ## Support and affiliation
@@ -87,9 +85,8 @@ and keep every key out of images and repositories.
 `PROBE_HOST`); bind a private interface and never expose `/metrics` publicly.
 
 ## 1. Try it locally
-The demo lab starts a 3-broker CP 8.3 cluster (mTLS, ACLs), a load generator, two exporter
-shards, Prometheus and Grafana with the shipped dashboard. Needs Docker, `make`, `git`,
-`openssl`, Python 3.14.
+The demo lab starts a 3-broker CP 8.3 cluster (mTLS, ACLs), a load generator, two exporter shards,
+Prometheus and Grafana with the shipped dashboard. Needs Docker, `make`, `git`, `openssl`, Python 3.14.
 
 ```bash
 git clone https://github.com/arvindsrajagopal/kafka-lag-age-exporter.git && cd kafka-lag-age-exporter
@@ -149,24 +146,21 @@ clone of this repository (commands run from its root).
      -v /etc/kafka-lag-age-exporter/metrics-tls:/etc/kafka-lag-age-exporter/metrics-tls:ro \
      -p 127.0.0.1:9443:9443 -p 127.0.0.1:8080:8080 kafka-lag-age-exporter:dev
    ```
-5. Confirm (from the host; the first `ok` may take seconds while it replays). If you changed
-   `127.0.0.1` in `-p`, use that address here:
+5. Confirm from the host, at the address you set in `-p` (the first `ok` may take seconds while it replays):
    ```bash
    curl -s http://127.0.0.1:8080/readyz        # ok
    curl -s --cacert ~/kafka-lag-age-certs/ca.crt --cert ~/kafka-lag-age-certs/client.crt \
      --key ~/kafka-lag-age-certs/client.key https://localhost:9443/metrics | grep offset_lag
    ```
 
-Common problems: `docker logs kafka-lag-age-exporter` (JSON lines) and
-[Troubleshooting](#troubleshooting); for `connectivity`, check advertised listeners resolve
-inside the container.
+Common problems: `docker logs kafka-lag-age-exporter` (JSON lines) and [Troubleshooting](#troubleshooting);
+for `connectivity`, check advertised listeners resolve inside the container.
 
 ## 3. Kubernetes
 Step-by-step guide: [`deploy/k8s/README.md`](deploy/k8s/README.md): build and push the image,
 certificates, Secrets, ConfigMap, apply, verify. Plain manifests, no operator needed: one
 Deployment with `replicas: 1` and `strategy: Recreate` (never more replicas; shard instead),
 non-root, read-only root filesystem, and an optional Prometheus Operator ServiceMonitor.
-
 OpenShift is not tested: its default `restricted-v2` SCC assigns a UID from the namespace's range
 and rejects the example's fixed `runAsUser: 10001`, so adapt the security context there. For a
 Kafka cluster run by CFK, CFK 3.3.x covers CP 7.9 – 8.3; the exporter needs no CFK CRDs.
@@ -175,7 +169,6 @@ Kafka cluster run by CFK, CFK 3.3.x covers CP 7.9 – 8.3; the exporter needs no
 Prerequisites: [Before you deploy](#before-you-deploy), a system-wide Python 3.14 (a
 distribution package, not one under `/home`: the unit sets `ProtectHome=true`), root access,
 and a clone of this repository (commands run from its root):
-
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin exporter
 sudo python3.14 -m venv /opt/kafka-lag-age-exporter/venv
@@ -199,7 +192,6 @@ layout: [`deploy/systemd/README.md`](deploy/systemd/README.md).
 ## 5. macOS direct install
 For Apple Silicon (Intel Macs: use Docker). Prerequisites: `brew install python@3.14`, and a
 clone of this repository (commands run from its root).
-
 ```bash
 python3.14 -m venv .venv && .venv/bin/pip install .
 set -a && source ~/kafka-lag-age-certs/exporter.env && set +a
@@ -213,8 +205,7 @@ contain `$` or spaces. Confirm with the two `curl` commands from Docker step 5. 
 `pkill -TERM -f bin/kafka-lag-age-exporter`: SIGTERM shuts down cleanly with exit code 0.
 
 ## 6. Development
-Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make help` lists
-every target.
+Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make help` lists every target.
 
 | Command | What it does |
 |---|---|
@@ -333,12 +324,11 @@ Plan about 512 MiB per instance at these limits; the watermark history adds abou
 unique topic-partition at the defaults (about 65 MB at 12,500), 13 KB at a 5 s interval (plan
 768 MiB at 12,500), one or two for an idle one (`watermark_history_entries` counts them). The
 unique topic-partition count usually binds first (ten groups reading one 100-partition topic count
-100). Past a limit, shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics, by topic
-(`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`, and
-each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
-`kafka-lag-age-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group
-health alerts by `instance`. Each shard still
-reads all of `__consumer_offsets`: a filter is not an access boundary.
+100). Past a limit, shard: split by group (`GROUP_ALLOWLIST`) when groups read their own topics,
+by topic (`TOPIC_ALLOWLIST`) when they share topics. Shards must not overlap, share `CLUSTER_NAME`,
+and each needs its own `MONITORING_GROUP_ID` (one ACL prefix no application group uses, e.g.
+`kafka-lag-age-exporter-shard-`, covers them all), `client.id`, ACLs and scrape target; group health
+alerts by `instance`. Each shard still reads all of `__consumer_offsets`: a filter is not an access boundary.
 
 | Setting (default) | Change it when | Measured |
 |---|---|---|
@@ -378,13 +368,11 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Partitions a group never committed for are not monitored.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
-- No high availability: each restart replays `__consumer_offsets` and loses the watermark
-  history, so lagging groups read growing "at least" values until it rebuilds.
+- No high availability: each restart replays `__consumer_offsets` and loses the watermark history.
 - Lag age reads high by up to the gap between watermark observations (one interval normally,
   longer after failed cycles), and by up to one `LAG_AGE_COARSE_STEP_SECONDS` step beyond the
   fine history; beyond `LAG_AGE_MAX_HISTORY_SECONDS` it is only a lower bound.
-- Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`
-  (measured at 50,000): shard.
+- Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`: shard.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
 
 ## Upgrading from 1.0.0 (names only)

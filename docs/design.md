@@ -64,7 +64,6 @@ sequenceDiagram
   liveness and readiness (section 3). Group and topic filters drop keys before they are stored.
 
 ## 2. One collection cycle
-
 | Step | What happens | Time limit (default) | If the limit is hit |
 |---|---|---|---|
 | 1. Catch up (the barrier) | Two batched `list_offsets()` calls find where each `__consumer_offsets` partition starts and ends; the scheduler waits until every commit up to that end is stored, then takes each key's committed offset | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` (3) | Keys on any `__consumer_offsets` partition whose query failed or that has not caught up are `stale` this cycle |
@@ -80,8 +79,7 @@ sequenceDiagram
 - **Normal case.** In the 1.0.0 scale tests (before the lag-age history, which adds about 0.2 s
   per cycle at 100,000 keys) step 1 took about 1 s at ~9,000 commits/s, and at 12,500
   topic-partitions none of 16 cycles was `partial`, so a cycle usually ends far sooner.
-- **Overrun.** If a cycle is still running when the next is due, that tick is skipped; cycles never
-  overlap.
+- **Overrun.** If a cycle is still running when the next is due, that tick is skipped; cycles never overlap.
 - **Leader moves.** The AdminClient's metadata expires after `KAFKA_METADATA_MAX_AGE_MS` (30000)
   instead of up to 15 minutes, so both Kafka steps recover within about two cycles of a leader move.
 
@@ -101,8 +99,7 @@ cycle-scheduler thread and the metrics listener each beat within `max(60 s, 3 ×
 Kafka being down never fails `/healthz`. A restart loses every watermark history.
 
 ## 4. Per-partition states
-Each key gets one state per cycle (`kafka_lag_age_state`); the first condition that holds
-wins:
+Each key gets one state per cycle (`kafka_lag_age_state`); the first condition that holds wins:
 
 | Order | Condition | State | Published |
 |---|---|---|---|
@@ -135,7 +132,6 @@ wins:
   existing ones; `state_capacity_rejected_total` counts the rejected commit records.
 
 ## 5. When a cycle fails
-
 | Outcome | When | Published |
 |---|---|---|
 | `success` | Every barrier partition caught up and every watermark was answered | The new snapshot |
