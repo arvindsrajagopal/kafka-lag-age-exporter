@@ -587,3 +587,74 @@ def test_rejected_kafka_property_not_named_in_the_message_gets_a_generic_detail(
     assert len(errors) == 1
     assert errors[0]["detail"] == "a Kafka client property was rejected"
     assert "secret-value" not in captured.out + captured.err
+
+
+def _listener_env(tls: Tls, tmp_path: Path, **overrides: str) -> dict[str, str]:
+    return {
+        **_startup_env(tmp_path),
+        "METRICS_HOST": "127.0.0.1",
+        "METRICS_PORT": str(_free_port()),
+        "METRICS_TLS_CERT_FILE": str(tls.server_cert),
+        "METRICS_TLS_KEY_FILE": str(tls.server_key),
+        "METRICS_CLIENT_CA_FILE": str(tls.client_ca_cert),
+        "PROBE_HOST": "127.0.0.1",
+        "PROBE_PORT": str(_free_port()),
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    ("case", "named"),
+    [
+        ("metrics-port-in-use", "METRICS_PORT"),
+        ("probe-port-in-use", "PROBE_PORT"),
+        ("metrics-host-unresolvable", "METRICS_HOST"),
+        ("probe-host-unresolvable", "PROBE_HOST"),
+        ("garbage-certificate", "METRICS_TLS_"),
+    ],
+)
+def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_2(
+    case: str,
+    named: str,
+    tls: Tls,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A listener that cannot start is a config error naming its settings, never their values."""
+    garbage = tmp_path / "garbage-cert.pem"
+    garbage.write_bytes(b"\x00not a certificate\xff" * 8)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        busy_port = str(busy.getsockname()[1])
+        overrides = {
+            "metrics-port-in-use": {"METRICS_PORT": busy_port},
+            "probe-port-in-use": {"PROBE_PORT": busy_port},
+            "metrics-host-unresolvable": {"METRICS_HOST": "nonexistent.invalid"},
+            "probe-host-unresolvable": {"PROBE_HOST": "nonexistent.invalid"},
+            "garbage-certificate": {"METRICS_TLS_CERT_FILE": str(garbage)},
+        }[case]
+        env = _listener_env(tls, tmp_path, **overrides)
+        monkeypatch.setattr(main_module.os, "environ", env)
+        root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
+        monkeypatch.setattr(root, "handlers", list(root.handlers))
+        monkeypatch.setattr(root, "level", root.level)
+        consumer = _RecordingClient()
+        monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: consumer)
+        monkeypatch.setattr(main_module, "AdminClient", lambda _p: object())
+        monkeypatch.setattr(main_module.signal, "signal", lambda *_args: None)
+        assert main_module.main() == 2
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    errors = [json.loads(line) for line in captured.out.splitlines() if '"ERROR"' in line]
+    assert len(errors) == 1
+    assert errors[0]["error_class"] == "config"
+    assert named in errors[0]["detail"]
+    assert "Traceback" not in output
+    assert not any(value in output for value in ("nonexistent.invalid", str(tmp_path)))
+    error_values = json.dumps({k: v for k, v in errors[0].items() if k != "timestamp"})
+    assert busy_port not in error_values
+    assert consumer.closed
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as released:
+        released.bind(("127.0.0.1", int(env["METRICS_PORT"])))  # no metrics listener left bound

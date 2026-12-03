@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import ssl
 import threading
 import time
 from collections import Counter
@@ -337,6 +338,48 @@ def _build_probe_server(
     return ProbeServer((settings.probe_host, settings.probe_port), healthz=healthz, readyz=readyz)
 
 
+def _build_metrics_server(
+    settings: config.Settings,
+    ctx: CycleContext,
+    publisher: Publisher,
+    health: ExporterHealth,
+    heartbeat: Heartbeat,
+) -> MetricsServer:
+    """Load the TLS files and bind the `/metrics` listener, not yet serving."""
+    registry = CollectorRegistry()
+    registry.register(
+        metrics.BusinessCollector(
+            publisher, settings.cluster_name, settings.diagnostic_metrics_enabled
+        )
+    )
+    registry.register(metrics.HealthCollector(ctx, publisher, health))
+    return MetricsServer(
+        bind_address=(settings.metrics_host, settings.metrics_port),
+        tls_files=TlsFiles(
+            cert_file=settings.metrics_tls_cert_file,
+            key_file=settings.metrics_tls_key_file,
+            client_ca_file=settings.metrics_client_ca_file,
+        ),
+        reload_interval_seconds=settings.metrics_tls_reload_interval_seconds,
+        registry=registry,
+        hooks=MetricsServerHooks(
+            on_reload_failure=lambda: ctx.cycle_state.record_error("metrics_endpoint"),
+            on_iteration=lambda: heartbeat.beat(time.monotonic()),
+        ),
+    )
+
+
+def _listener_start_failed(consumer: Consumer, detail: str) -> int:
+    """Close the unused consumer and log one config error naming the settings, never values."""
+    consumer.close()
+    # The exception text can name hosts or file paths, so only the fixed detail is logged.
+    logger.error(
+        "invalid configuration",
+        extra={"error_class": "config", "detail": detail, "hint": _ERROR_HINTS["config"]},
+    )
+    return _CONFIG_ERROR_EXIT_CODE
+
+
 def serve(
     settings: config.Settings,
     consumer: Consumer,
@@ -375,34 +418,29 @@ def serve(
         name="cycle-scheduler",
     )
 
-    registry = CollectorRegistry()
-    registry.register(
-        metrics.BusinessCollector(
-            publisher, settings.cluster_name, settings.diagnostic_metrics_enabled
+    try:
+        metrics_server = _build_metrics_server(settings, ctx, publisher, health, metrics_heartbeat)
+    except ssl.SSLError:
+        return _listener_start_failed(consumer, "METRICS_TLS_* files could not be loaded")
+    except OSError, OverflowError:
+        return _listener_start_failed(
+            consumer, "metrics listener could not bind METRICS_HOST/METRICS_PORT"
         )
-    )
-    registry.register(metrics.HealthCollector(ctx, publisher, health))
-    metrics_server = MetricsServer(
-        bind_address=(settings.metrics_host, settings.metrics_port),
-        tls_files=TlsFiles(
-            cert_file=settings.metrics_tls_cert_file,
-            key_file=settings.metrics_tls_key_file,
-            client_ca_file=settings.metrics_client_ca_file,
-        ),
-        reload_interval_seconds=settings.metrics_tls_reload_interval_seconds,
-        registry=registry,
-        hooks=MetricsServerHooks(
-            on_reload_failure=lambda: ctx.cycle_state.record_error("metrics_endpoint"),
-            on_iteration=lambda: metrics_heartbeat.beat(time.monotonic()),
-        ),
-    )
     required_threads = (
         MonitoredThread(poll_thread, poll_heartbeat),
         MonitoredThread(scheduler_thread, scheduler_heartbeat),
         MonitoredThread(metrics_server, metrics_heartbeat),
     )
     threads_started = threading.Event()
-    probe_server = _build_probe_server(settings, publisher, required_threads, threads_started)
+    try:
+        probe_server = _build_probe_server(settings, publisher, required_threads, threads_started)
+    except OSError, OverflowError:
+        # stop() waits for the serving loop to exit, so the bound listener must start first.
+        metrics_server.start()
+        metrics_server.stop()
+        return _listener_start_failed(
+            consumer, "probe listener could not bind PROBE_HOST/PROBE_PORT"
+        )
 
     # The listeners start before Kafka is connected, so `/healthz` and
     # `/readyz` are reachable (reporting not-ready) throughout the connect/assign call below,
