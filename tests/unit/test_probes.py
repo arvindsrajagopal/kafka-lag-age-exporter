@@ -4,6 +4,9 @@ and the plain-HTTP `/healthz`/`/readyz` endpoints."""
 from __future__ import annotations
 
 import http.client
+import inspect
+import socket
+import time
 from dataclasses import dataclass
 
 from kafka_lag_age_exporter.probes import (
@@ -154,3 +157,88 @@ def test_unknown_path_is_not_found() -> None:
         assert body == b""
     finally:
         server.stop()
+
+
+_CAP = 2
+
+
+def _small_server(idle_timeout_seconds: float) -> ProbeServer:
+    return ProbeServer(
+        ("127.0.0.1", 0),
+        healthz=lambda: True,
+        readyz=lambda: True,
+        max_concurrent_connections=_CAP,
+        idle_timeout_seconds=idle_timeout_seconds,
+    )
+
+
+def _closed_by_server(conn: socket.socket) -> bool:
+    try:
+        return conn.recv(1) == b""
+    except ConnectionResetError:
+        return True
+
+
+def test_idle_connection_is_closed_after_the_timeout() -> None:
+    server = _small_server(idle_timeout_seconds=0.2)
+    server.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as idle:
+            started = time.monotonic()
+            assert _closed_by_server(idle)
+            assert time.monotonic() - started < 2.0
+    finally:
+        server.stop()
+
+
+def test_connection_stalled_mid_request_is_closed_after_the_timeout() -> None:
+    server = _small_server(idle_timeout_seconds=0.2)
+    server.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as stalled:
+            stalled.sendall(b"GET /healthz HTTP/1.1\r\n")
+            assert _closed_by_server(stalled)
+    finally:
+        server.stop()
+
+
+def test_connection_beyond_the_cap_is_closed_immediately() -> None:
+    server = _small_server(idle_timeout_seconds=30.0)
+    server.start()
+    held = [socket.create_connection(("127.0.0.1", server.port)) for _ in range(_CAP)]
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as extra:
+            started = time.monotonic()
+            assert _closed_by_server(extra)
+            assert time.monotonic() - started < 2.0
+    finally:
+        for conn in held:
+            conn.close()
+        server.stop()
+
+
+def test_closing_a_held_connection_frees_a_slot() -> None:
+    server = _small_server(idle_timeout_seconds=30.0)
+    server.start()
+    held = [socket.create_connection(("127.0.0.1", server.port)) for _ in range(_CAP)]
+    try:
+        held.pop().close()
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                assert _get(server.port, "/healthz") == (200, b"ok")
+                break
+            except http.client.RemoteDisconnected, ConnectionResetError:
+                # The freed slot is released once the server thread notices the close.
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+    finally:
+        for conn in held:
+            conn.close()
+        server.stop()
+
+
+def test_probe_limits_default_to_16_connections_and_5_second_idle_timeout() -> None:
+    parameters = inspect.signature(ProbeServer).parameters
+    assert parameters["max_concurrent_connections"].default == 16
+    assert parameters["idle_timeout_seconds"].default == 5.0

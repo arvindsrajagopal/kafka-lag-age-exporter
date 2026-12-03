@@ -16,6 +16,8 @@ from typing import Any, Protocol, cast
 _Request = socket.socket | tuple[bytes, socket.socket]
 
 MIN_MAX_HEARTBEAT_AGE_SECONDS = 60.0
+PROBE_MAX_CONCURRENT_CONNECTIONS = 16
+PROBE_IDLE_TIMEOUT_SECONDS = 5.0
 
 
 def max_heartbeat_age_seconds(collection_interval_seconds: float) -> float:
@@ -124,21 +126,33 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
 
 
 class _ProbeHTTPServer(_ListenerHTTPServer):
-    """The shared listener base on a plain socket serving `/healthz` and `/readyz`."""
+    """The shared listener base on a plain socket serving `/healthz` and `/readyz`, capped at
+    `max_concurrent_connections`, closing a connection idle for `idle_timeout_seconds`."""
 
     def __init__(
         self,
         bind_address: tuple[str, int],
         healthz: Callable[[], bool],
         readyz: Callable[[], bool],
+        max_concurrent_connections: int,
+        idle_timeout_seconds: float,
     ) -> None:
-        super().__init__(bind_address, _ProbeHandler)
+        super().__init__(bind_address, _ProbeHandler, max_concurrent_connections)
         self.healthz = healthz
         self.readyz = readyz
+        self.idle_timeout_seconds = idle_timeout_seconds
 
 
 class _ProbeHandler(BaseHTTPRequestHandler):
     """Serves minimal `ok`/`not ready` bodies only: no Kafka details, state, or error text."""
+
+    def setup(self) -> None:
+        # A read that waits past the timeout raises `TimeoutError`, which the stdlib's
+        # `handle_one_request` turns into closing the connection.
+        cast(socket.socket, self.request).settimeout(
+            cast(_ProbeHTTPServer, self.server).idle_timeout_seconds
+        )
+        super().setup()
 
     def do_GET(self) -> None:
         server = cast(_ProbeHTTPServer, self.server)
@@ -174,8 +188,12 @@ class ProbeServer:
         bind_address: tuple[str, int],
         healthz: Callable[[], bool],
         readyz: Callable[[], bool],
+        max_concurrent_connections: int = PROBE_MAX_CONCURRENT_CONNECTIONS,
+        idle_timeout_seconds: float = PROBE_IDLE_TIMEOUT_SECONDS,
     ) -> None:
-        self._httpd = _ProbeHTTPServer(bind_address, healthz, readyz)
+        self._httpd = _ProbeHTTPServer(
+            bind_address, healthz, readyz, max_concurrent_connections, idle_timeout_seconds
+        )
         self.port: int = self._httpd.server_address[1]
         self._serve_thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
 
