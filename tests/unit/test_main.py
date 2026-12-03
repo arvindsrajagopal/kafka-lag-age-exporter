@@ -8,6 +8,7 @@ import logging
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -466,3 +467,53 @@ def test_invalid_configuration_is_one_json_error_line_and_exit_code_2(
     assert lines[0]["error_class"] == "config"
     assert named in lines[0]["detail"]
     assert "Traceback" not in captured.out + captured.err
+
+
+def _startup_env(tmp_path: Path) -> dict[str, str]:
+    files = {}
+    for name in ("cert.pem", "key.pem", "ca.pem"):
+        (tmp_path / name).write_text("placeholder")
+        files[name] = str(tmp_path / name)
+    return {
+        "CLUSTER_NAME": "c",
+        "METRICS_HOST": "metrics.internal",
+        "METRICS_TLS_CERT_FILE": files["cert.pem"],
+        "METRICS_TLS_KEY_FILE": files["key.pem"],
+        "METRICS_CLIENT_CA_FILE": files["ca.pem"],
+        "PROBE_HOST": "probes.internal",
+        "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
+        "COLLECTION_INTERVAL_SECONDS": "30",
+        "MAX_PAIR_SKEW_SECONDS": "10",
+        "ALLOW_PAIR_SKEW_BELOW_RECOMMENDED": "true",
+    }
+
+
+def test_settings_load_once_and_the_skew_warning_is_one_json_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Logging is set up before settings load, so load-time warnings are structured."""
+    monkeypatch.setattr(main_module.os, "environ", _startup_env(tmp_path))
+    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+    loads: list[Settings] = []
+    real_load = main_module.config.load_settings
+
+    def counting_load(env: Any) -> Settings:
+        loads.append(real_load(env))
+        return loads[-1]
+
+    monkeypatch.setattr(main_module.config, "load_settings", counting_load)
+    monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: object())
+    monkeypatch.setattr(main_module, "AdminClient", lambda _p: object())
+    monkeypatch.setattr(main_module, "serve", lambda *_args: 0)
+
+    assert main_module.main() == 0
+
+    assert len(loads) == 1
+    captured = capsys.readouterr()
+    skew_lines = [line for line in (captured.out + captured.err).splitlines() if "SKEW" in line]
+    assert len(skew_lines) == 1
+    payload = json.loads(skew_lines[0])
+    assert payload["level"] == "WARNING"
+    assert payload["setting"] == "MAX_PAIR_SKEW_SECONDS"

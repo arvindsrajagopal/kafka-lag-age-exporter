@@ -9,7 +9,7 @@ from pathlib import Path
 import confluent_kafka
 import pytest
 
-from kafka_lag_age_exporter import log
+from kafka_lag_age_exporter import config, log
 from kafka_lag_age_exporter.__main__ import log_startup_config
 
 
@@ -45,7 +45,8 @@ def test_log_startup_config_reports_versions_and_redacts_secrets(
 ) -> None:
     log.configure_logging()
     try:
-        log_startup_config(env)
+        settings = config.load_settings(env)
+        log_startup_config(*config.build_kafka_client_properties(env, settings.monitoring_group_id))
     finally:
         logging.getLogger().handlers.clear()
 

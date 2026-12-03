@@ -199,10 +199,12 @@ def _load_pair_skew(env: Mapping[str, str], interval: float) -> tuple[float, boo
             "ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true"
         )
     logger.warning(
-        "MAX_PAIR_SKEW_SECONDS (%s) is below the recommended minimum of 2 x "
-        "COLLECTION_INTERVAL_SECONDS (%s); ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true overrides this",
-        max_pair_skew,
-        2 * interval,
+        "pair skew limit below the recommended minimum",
+        extra={
+            "setting": "MAX_PAIR_SKEW_SECONDS",
+            "detail": "below 2 x COLLECTION_INTERVAL_SECONDS; allowed because "
+            "ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true",
+        },
     )
     return max_pair_skew, allow_override
 

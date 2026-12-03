@@ -8,7 +8,6 @@ import signal
 import threading
 import time
 from collections import Counter
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import version
 
@@ -123,12 +122,10 @@ class ExporterHealth:
     collection_duration: DurationHistogram = field(default_factory=DurationHistogram)
 
 
-def log_startup_config(env: Mapping[str, str]) -> None:
+def log_startup_config(
+    consumer_properties: dict[str, str], admin_properties: dict[str, str]
+) -> None:
     """Log exporter, client, librdkafka versions and a redacted config dump."""
-    settings = config.load_settings(env)
-    consumer_properties, admin_properties = config.build_kafka_client_properties(
-        env, settings.monitoring_group_id
-    )
     confluent_kafka_version = confluent_kafka.version()
     librdkafka_version = confluent_kafka.libversion()[0]
     logger.info(
@@ -445,6 +442,8 @@ def serve(
 def main() -> int:
     """Load configuration, connect to Kafka, and run until SIGTERM."""
     env = os.environ
+    # JSON logging first, so warnings raised while loading settings are structured too.
+    log.configure_logging(logging.INFO)
     try:
         settings = config.load_settings(env)
         consumer_properties, admin_properties = config.build_kafka_client_properties(
@@ -452,14 +451,13 @@ def main() -> int:
         )
     except config.ConfigError as exc:
         # One structured, actionable line (the message names the setting), no traceback.
-        log.configure_logging(logging.INFO)
         logger.error(
             "invalid configuration",
             extra={"error_class": "config", "detail": str(exc), "hint": _ERROR_HINTS["config"]},
         )
         return _CONFIG_ERROR_EXIT_CODE
-    log.configure_logging(logging.getLevelNamesMapping()[settings.log_level])
-    log_startup_config(env)
+    logging.getLogger().setLevel(logging.getLevelNamesMapping()[settings.log_level])
+    log_startup_config(consumer_properties, admin_properties)
     consumer = offsets_stream.create_consumer(consumer_properties)
     admin = AdminClient(dict(admin_properties))
     stop = threading.Event()
