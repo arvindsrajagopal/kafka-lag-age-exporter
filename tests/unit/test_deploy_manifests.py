@@ -119,6 +119,13 @@ def test_systemd_unit_runs_as_a_dedicated_non_root_service_account() -> None:
     assert re.search(r"^EnvironmentFile=(-?)(?P<path>\S+)\s*$", text, re.MULTILINE)
 
 
+def test_systemd_unit_does_not_restart_on_a_configuration_error() -> None:
+    text = (_SYSTEMD / "kafka-lag-age-exporter.service").read_text()
+    match = re.search(r"^\[Service\]\s*$(?P<body>.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL)
+    assert match, "missing [Service] section"
+    assert re.search(r"^RestartPreventExitStatus=2\s*$", match.group("body"), re.MULTILINE)
+
+
 def test_systemd_layout_documents_the_config_and_cert_directories() -> None:
     text = (_SYSTEMD / "README.md").read_text()
     for path in ("exporter.env", "kafka-tls", "metrics-tls"):

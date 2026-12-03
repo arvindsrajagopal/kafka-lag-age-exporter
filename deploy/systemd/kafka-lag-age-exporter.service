@@ -11,6 +11,7 @@ Group=exporter
 EnvironmentFile=/etc/kafka-lag-age-exporter/exporter.env
 ExecStart=/opt/kafka-lag-age-exporter/venv/bin/kafka-lag-age-exporter
 Restart=on-failure
+RestartPreventExitStatus=2
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict

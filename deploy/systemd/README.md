@@ -18,6 +18,6 @@ Install:
 
 The unit sets `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true` and
 `NoNewPrivileges=true`, and makes `/opt/kafka-lag-age-exporter` and `/etc/kafka-lag-age-exporter`
-(everything in the table) read-only: the exporter writes nothing
-to disk, matching the container's read-only root filesystem. Renew certificates
-from another account (e.g. root); the exporter only reads them and reloads on change.
+(everything in the table) read-only: the exporter writes nothing to disk, matching the container's
+read-only root filesystem. Renew certificates from another account (e.g. root); the exporter only reads them and reloads on change.
+Exit code 2 is a configuration error, so `RestartPreventExitStatus=2` stops restarts: `journalctl -u kafka-lag-age-exporter` shows the one JSON error line naming the setting.
