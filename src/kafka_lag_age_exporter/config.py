@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_HISTORY_LIMIT_SECONDS = 604800  # 7 days
 _MAX_HISTORY_ENTRIES = 2000  # keeps per-topic-partition history memory bounded
+_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 class ConfigError(Exception):
@@ -453,6 +454,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             "the metrics and probe listeners need different addresses"
         )
     log_level = env.get("LOG_LEVEL", "INFO").strip().upper()
+    if log_level not in _LOG_LEVELS:
+        raise ConfigError(f"LOG_LEVEL must be one of {', '.join(_LOG_LEVELS)}")
 
     return Settings(
         cluster_name=cluster_name,

@@ -457,7 +457,7 @@ def main() -> int:
             extra={"error_class": "config", "detail": str(exc), "hint": _ERROR_HINTS["config"]},
         )
         return _CONFIG_ERROR_EXIT_CODE
-    log.configure_logging(getattr(logging, settings.log_level.upper(), logging.INFO))
+    log.configure_logging(logging.getLevelNamesMapping()[settings.log_level])
     log_startup_config(env)
     consumer = offsets_stream.create_consumer(consumer_properties)
     admin = AdminClient(dict(admin_properties))

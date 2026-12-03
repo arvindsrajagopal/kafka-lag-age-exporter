@@ -181,3 +181,38 @@ def test_listeners_on_same_host_different_ports_are_accepted(base_env: dict[str,
     base_env.update(PROBE_HOST="shared.internal", METRICS_HOST="shared.internal")
     settings = load_settings(base_env)
     assert settings.metrics_host == settings.probe_host == "shared.internal"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("DEBUG", "DEBUG"),
+        ("INFO", "INFO"),
+        ("WARNING", "WARNING"),
+        ("ERROR", "ERROR"),
+        ("CRITICAL", "CRITICAL"),
+        ("debug", "DEBUG"),
+        (" Info ", "INFO"),
+        ("\tcritical\n", "CRITICAL"),
+    ],
+)
+def test_standard_log_levels_are_accepted(
+    base_env: dict[str, str], value: str, expected: str
+) -> None:
+    base_env["LOG_LEVEL"] = value
+    assert load_settings(base_env).log_level == expected
+
+
+@pytest.mark.parametrize("value", ["TRACE", "WARN", "", " ", "verbose", "10", "NOTSET", "FATAL"])
+def test_other_log_levels_are_rejected(base_env: dict[str, str], value: str) -> None:
+    base_env["LOG_LEVEL"] = value
+    expected = "LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL"
+    with pytest.raises(ConfigError, match=expected):
+        load_settings(base_env)
+
+
+def test_rejected_log_level_is_not_echoed(base_env: dict[str, str]) -> None:
+    base_env["LOG_LEVEL"] = "secretish-value"
+    with pytest.raises(ConfigError) as excinfo:
+        load_settings(base_env)
+    assert "secretish" not in str(excinfo.value).lower()

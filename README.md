@@ -241,7 +241,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `LAG_AGE_COARSE_STEP_SECONDS` | `900` | Spacing of older history, interval – fine history; lag ages older than the fine history read up to one step high |
 | `LAG_AGE_MAX_HISTORY_SECONDS` | `43200` (12 h) | Fine history – 7 days; older lag ages read "at least" this. The three together may keep at most 2000 entries per topic-partition |
 | `MAX_GROUP_PARTITIONS` | `50000` | Keys per instance; new keys beyond it are rejected, never evicting |
-| `STATE_GC_CYCLES` / `LOG_LEVEL` | `20` / `INFO` | `STATE_GC_CYCLES` ≥ 2 |
+| `STATE_GC_CYCLES` / `LOG_LEVEL` | `20` / `INFO` | `STATE_GC_CYCLES` ≥ 2; `LOG_LEVEL` one of DEBUG, INFO, WARNING, ERROR, CRITICAL |
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
 | `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, ages) |
 

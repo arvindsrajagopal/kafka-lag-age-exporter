@@ -277,10 +277,10 @@ def test_log_level_case_insensitive(base_env: dict[str, str]) -> None:
     assert load_settings(base_env).log_level == "DEBUG"
 
 
-def test_log_level_passed_through_unvalidated(base_env: dict[str, str]) -> None:
-    # LOG_LEVEL is passed through to logging rather than checked against an enum.
+def test_log_level_outside_allowlist_is_rejected(base_env: dict[str, str]) -> None:
     base_env["LOG_LEVEL"] = "VERBOSE"
-    assert load_settings(base_env).log_level == "VERBOSE"
+    with pytest.raises(ConfigError, match="LOG_LEVEL"):
+        load_settings(base_env)
 
 
 def test_invalid_boolean_value(base_env: dict[str, str]) -> None:
