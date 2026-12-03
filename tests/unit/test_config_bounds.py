@@ -160,6 +160,23 @@ def test_listeners_on_same_port_different_hosts_are_accepted(base_env: dict[str,
     assert (settings.metrics_port, settings.probe_port) == (9100, 9100)
 
 
+@pytest.mark.parametrize("value", ["", " ", "\t"])
+def test_blank_monitoring_group_id_is_rejected(base_env: dict[str, str], value: str) -> None:
+    base_env["MONITORING_GROUP_ID"] = value
+    with pytest.raises(ConfigError, match="MONITORING_GROUP_ID must not be empty"):
+        load_settings(base_env)
+
+
+def test_unset_monitoring_group_id_uses_default(base_env: dict[str, str]) -> None:
+    assert load_settings(base_env).monitoring_group_id == "kafka-lag-age-exporter-prod-east"
+
+
+@pytest.mark.parametrize("value", ["lag-age-monitor", " lag-age-monitor "])
+def test_monitoring_group_id_is_kept_unchanged(base_env: dict[str, str], value: str) -> None:
+    base_env["MONITORING_GROUP_ID"] = value
+    assert load_settings(base_env).monitoring_group_id == value
+
+
 def test_listeners_on_same_host_different_ports_are_accepted(base_env: dict[str, str]) -> None:
     base_env.update(PROBE_HOST="shared.internal", METRICS_HOST="shared.internal")
     settings = load_settings(base_env)

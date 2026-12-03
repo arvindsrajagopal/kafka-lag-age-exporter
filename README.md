@@ -224,7 +224,7 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | Setting | Default | Rule |
 |---|---|---|
 | `CLUSTER_NAME` | required | Value of the `cluster` label |
-| `MONITORING_GROUP_ID` | `kafka-lag-age-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
+| `MONITORING_GROUP_ID` | `kafka-lag-age-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring; must not be empty |
 | `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default. Port 1–65535 |
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
 | `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | ≥ 1. Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |

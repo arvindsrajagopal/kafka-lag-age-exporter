@@ -426,6 +426,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     """Parse and validate every setting; raises `ConfigError` on the first problem."""
     cluster_name = _require(env, "CLUSTER_NAME")
     monitoring_group_id = env.get("MONITORING_GROUP_ID", f"kafka-lag-age-exporter-{cluster_name}")
+    if not monitoring_group_id.strip():
+        raise ConfigError("MONITORING_GROUP_ID must not be empty")
 
     interval, catchup_timeout, deadline, request_timeout_ms = _load_timing(env)
     batch_size = _parse_int(env, "WATERMARK_BATCH_SIZE", 5000)
