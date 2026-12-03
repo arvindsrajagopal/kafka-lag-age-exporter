@@ -81,6 +81,36 @@ def test_servicemonitor_scrapes_metrics_over_mtls() -> None:
     assert re.search(r"insecureSkipVerify:\s*false", tls_config)
 
 
+def test_pod_spec_disables_service_links() -> None:
+    pod_spec = _block(_block(_deployment(), "template"), "spec")
+    assert re.search(r"^\s*enableServiceLinks:\s*false\s*$", pod_spec, re.MULTILINE)
+
+
+def test_service_account_does_not_mount_an_api_token() -> None:
+    text = (_K8S / "serviceaccount.yaml").read_text()
+    assert re.search(r"^kind:\s*ServiceAccount\s*$", text, re.MULTILINE)
+    assert re.search(r"^automountServiceAccountToken:\s*false\s*$", text, re.MULTILINE)
+    name = re.search(r"^\s*name:\s*(?P<name>\S+)\s*$", _block(text, "metadata"), re.MULTILINE)
+    assert name
+    pattern = rf"^\s*serviceAccountName:\s*{re.escape(name.group('name'))}\s*$"
+    assert re.search(pattern, _deployment(), re.MULTILINE)
+
+
+def test_listeners_bind_the_pod_ip() -> None:
+    env = _block(_deployment(), "env")
+    for var in ("METRICS_HOST", "PROBE_HOST"):
+        pattern = (
+            rf"name:\s*{var}\s*\n\s*valueFrom:\s*\n\s*fieldRef:\s*\n"
+            r"\s*fieldPath:\s*status\.podIP\s*$"
+        )
+        assert re.search(pattern, env, re.MULTILINE), var
+
+
+def test_servicemonitor_verifies_a_fixed_server_name() -> None:
+    tls_config = _block((_K8S / "servicemonitor.yaml").read_text(), "tlsConfig")
+    assert re.search(r"^\s*serverName:\s*kafka-lag-age-exporter\s*$", tls_config, re.MULTILINE)
+
+
 def test_systemd_unit_runs_as_a_dedicated_non_root_service_account() -> None:
     text = (_SYSTEMD / "kafka-lag-age-exporter.service").read_text()
     assert re.search(r"^User=exporter\s*$", text, re.MULTILINE)
