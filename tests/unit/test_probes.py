@@ -123,6 +123,17 @@ def test_readyz_reflects_not_ready() -> None:
         server.stop()
 
 
+def test_readyz_reports_200_ok_when_ready() -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
+    server.start()
+    try:
+        status, body = _get(server.port, "/readyz")
+        assert status == 200
+        assert body == b"ok"
+    finally:
+        server.stop()
+
+
 def test_healthz_reports_503_when_a_required_thread_is_down() -> None:
     server = ProbeServer(("127.0.0.1", 0), healthz=lambda: False, readyz=lambda: True)
     server.start()

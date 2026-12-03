@@ -4,6 +4,7 @@ at test time into `tmp_path`; nothing is committed."""
 
 from __future__ import annotations
 
+import shutil
 import socket
 import ssl
 import time
@@ -12,7 +13,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 import pytest
-from conftest import Tls, client_context, scrape, touch_forward
+from conftest import Tls, client_context, issue_cert, make_ca, scrape, touch_forward
 from prometheus_client import CollectorRegistry, Counter
 
 from kafka_lag_age_exporter.http_server import (
@@ -142,6 +143,80 @@ def test_failed_reload_keeps_previous_context_and_notifies(tls: Tls) -> None:
         context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
         status, _ = scrape(server.port, context)
         assert status == HTTPStatus.OK
+    finally:
+        server.stop()
+
+
+def test_server_context_requires_tls_1_2_minimum(tls: Tls) -> None:
+    tls_files = TlsFiles(
+        cert_file=str(tls.server_cert),
+        key_file=str(tls.server_key),
+        client_ca_file=str(tls.client_ca_cert),
+    )
+    assert tls_files.build_context().minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+@pytest.mark.filterwarnings("ignore:ssl.TLSVersion.TLSv1_1 is deprecated:DeprecationWarning")
+def test_tls_1_1_client_fails_handshake_and_tls_1_2_client_succeeds(tls: Tls) -> None:
+    if not ssl.HAS_TLSv1_1:
+        pytest.skip("local OpenSSL cannot offer TLS 1.1")
+    server = _start_server(tls)
+    try:
+        legacy = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        legacy.set_ciphers("DEFAULT:@SECLEVEL=0")
+        legacy.minimum_version = ssl.TLSVersion.TLSv1_1
+        legacy.maximum_version = ssl.TLSVersion.TLSv1_1
+        with pytest.raises((ssl.SSLError, OSError)):
+            scrape(server.port, legacy)
+
+        modern = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        modern.maximum_version = ssl.TLSVersion.TLSv1_2
+        status, _ = scrape(server.port, modern)
+        assert status == HTTPStatus.OK
+    finally:
+        server.stop()
+
+
+def _scrape_until_ok(port: int, context: ssl.SSLContext, deadline_seconds: float = 5.0) -> int:
+    deadline = time.monotonic() + deadline_seconds
+    while True:
+        try:
+            return scrape(port, context)[0]
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+
+
+def test_rotation_serves_the_new_server_certificate(tls: Tls, tmp_path: Path) -> None:
+    rotated_dir = tmp_path / "rotated"
+    rotated_dir.mkdir()
+    new_ca_cert, new_ca_key = make_ca(rotated_dir, "rotated-server")
+    new_cert, new_key = issue_cert(rotated_dir, "rotated-server", new_ca_cert, new_ca_key)
+    server = _start_server(tls, reload_interval_seconds=0.2)
+    try:
+        old_trust = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        new_trust = client_context(new_ca_cert, tls.client_cert, tls.client_key)
+        assert scrape(server.port, old_trust)[0] == HTTPStatus.OK
+
+        shutil.copyfile(new_key, tls.server_key)
+        shutil.copyfile(new_cert, tls.server_cert)
+        touch_forward(tls.server_key)
+        touch_forward(tls.server_cert)
+
+        assert _scrape_until_ok(server.port, new_trust) == HTTPStatus.OK
+        with pytest.raises((ssl.SSLError, OSError)):
+            scrape(server.port, old_trust)
+    finally:
+        server.stop()
+
+
+def test_unknown_path_is_not_found(tls: Tls) -> None:
+    server = _start_server(tls)
+    try:
+        context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        status, _ = scrape(server.port, context, path="/other")
+        assert status == HTTPStatus.NOT_FOUND
     finally:
         server.stop()
 
