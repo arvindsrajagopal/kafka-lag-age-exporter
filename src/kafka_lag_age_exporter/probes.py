@@ -1,14 +1,19 @@
-"""/healthz, /readyz, heartbeats."""
+"""/healthz, /readyz, heartbeats, and the HTTP listener base both servers share."""
 
 from __future__ import annotations
 
+import socket
 import socketserver
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
+
+# Matches socketserver's own `_RequestType`/`_RetAddress` (both `Any` upstream for the address)
+# so overriding `process_request`/`handle_error` doesn't narrow the base signature.
+_Request = socket.socket | tuple[bytes, socket.socket]
 
 MIN_MAX_HEARTBEAT_AGE_SECONDS = 60.0
 
@@ -61,11 +66,65 @@ def healthz_ok(
     return all(thread.is_alive(now, max_age_seconds) for thread in required_threads)
 
 
-class _ProbeHTTPServer(ThreadingHTTPServer):
-    """A stdlib `ThreadingHTTPServer` on a plain socket serving `/healthz` and `/readyz`."""
+class _ListenerHTTPServer(ThreadingHTTPServer):
+    """Shared base for both listeners: daemon handler threads, no reverse-DNS lookup at bind,
+    and an optional cap on concurrent connections (excess ones are closed at accept)."""
 
     daemon_threads = True
     allow_reuse_address = True
+
+    def __init__(
+        self,
+        bind_address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+        max_concurrent_connections: int | None = None,
+    ) -> None:
+        super().__init__(bind_address, handler)
+        self._connection_slots = (
+            None
+            if max_concurrent_connections is None
+            else threading.Semaphore(max_concurrent_connections)
+        )
+
+    def server_bind(self) -> None:
+        # `HTTPServer.server_bind()` does `socket.getfqdn(host)`, a reverse-DNS lookup that can
+        # block for tens of seconds when reverse DNS is unavailable; skip it, keeping the literal
+        # bind host as the label (`server_name` is only used for default error-page text, which
+        # doesn't need it to be a resolved name).
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = cast(str, host)
+        self.server_port = port
+
+    def process_request(self, request: _Request, client_address: Any) -> None:
+        """With a cap, refuse a connection when every slot is taken; without one, stdlib path."""
+        slots = self._connection_slots
+        if slots is None:
+            super().process_request(request, client_address)
+            return
+        if not slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        thread = threading.Thread(
+            target=self._process_capped_request, args=(request, client_address, slots)
+        )
+        thread.daemon = self.daemon_threads
+        thread.start()
+
+    def _process_capped_request(
+        self, request: _Request, client_address: Any, slots: threading.Semaphore
+    ) -> None:
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(request)
+            slots.release()
+
+
+class _ProbeHTTPServer(_ListenerHTTPServer):
+    """The shared listener base on a plain socket serving `/healthz` and `/readyz`."""
 
     def __init__(
         self,
@@ -76,14 +135,6 @@ class _ProbeHTTPServer(ThreadingHTTPServer):
         super().__init__(bind_address, _ProbeHandler)
         self.healthz = healthz
         self.readyz = readyz
-
-    def server_bind(self) -> None:
-        # Same reverse-DNS-lookup avoidance as http_server.py's `_MetricsHTTPServer`: nothing
-        # needs a resolved `server_name`, and `socket.getfqdn()` can block for tens of seconds.
-        socketserver.TCPServer.server_bind(self)
-        host, port = self.server_address[:2]
-        self.server_name = cast(str, host)
-        self.server_port = port
 
 
 class _ProbeHandler(BaseHTTPRequestHandler):

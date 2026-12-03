@@ -5,22 +5,19 @@ from __future__ import annotations
 import logging
 import os
 import socket
-import socketserver
 import ssl
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any, cast
 
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 
-logger = logging.getLogger(__name__)
+from kafka_lag_age_exporter.probes import _ListenerHTTPServer, _Request
 
-# Matches socketserver's own `_RequestType`/`_RetAddress` (both `Any` upstream for the address)
-# so overriding `process_request`/`handle_error` doesn't narrow the base signature.
-_Request = socket.socket | tuple[bytes, socket.socket]
+logger = logging.getLogger(__name__)
 
 HANDSHAKE_TIMEOUT_SECONDS = 10.0
 MAX_CONCURRENT_CONNECTIONS = 16
@@ -71,12 +68,9 @@ class MetricsServerHooks:
     on_iteration: Callable[[], None] | None = None
 
 
-class _MetricsHTTPServer(ThreadingHTTPServer):
-    """A stdlib `ThreadingHTTPServer` on a plain socket: TLS is applied per-connection,
-    inside each request's own handler thread, never at `accept()` time."""
-
-    daemon_threads = True
-    allow_reuse_address = True
+class _MetricsHTTPServer(_ListenerHTTPServer):
+    """The shared listener base on a plain socket, capped at `max_concurrent_connections`: TLS
+    is applied per-connection, inside each request's own handler thread, never at `accept()`."""
 
     def __init__(
         self,
@@ -85,47 +79,16 @@ class _MetricsHTTPServer(ThreadingHTTPServer):
         ssl_context: ssl.SSLContext,
         limits: ServerLimits,
     ) -> None:
-        super().__init__(bind_address, _MetricsHandler)
+        super().__init__(bind_address, _MetricsHandler, limits.max_concurrent_connections)
         self.registry = registry
         self.ssl_context = ssl_context
         self.limits = limits
         self.on_iteration: Callable[[], None] | None = None
-        self._connection_slots = threading.Semaphore(limits.max_concurrent_connections)
 
     def service_actions(self) -> None:
         """Called by `serve_forever` on every poll pass: the listener's own heartbeat."""
         if self.on_iteration is not None:
             self.on_iteration()
-
-    def server_bind(self) -> None:
-        # `HTTPServer.server_bind()` does `socket.getfqdn(host)`, a reverse-DNS lookup that can
-        # block for tens of seconds when reverse DNS is unavailable; skip it, keeping the literal
-        # bind host as the label (`server_name` is only used for default error-page text, which
-        # doesn't need it to be a resolved name).
-        socketserver.TCPServer.server_bind(self)
-        host, port = self.server_address[:2]
-        self.server_name = cast(str, host)
-        self.server_port = port
-
-    def process_request(self, request: _Request, client_address: Any) -> None:
-        """Cap concurrent connections (default 16) before handing off to a handler thread."""
-        if not self._connection_slots.acquire(blocking=False):
-            self.shutdown_request(request)
-            return
-        thread = threading.Thread(
-            target=self._process_request_thread, args=(request, client_address)
-        )
-        thread.daemon = self.daemon_threads
-        thread.start()
-
-    def _process_request_thread(self, request: _Request, client_address: Any) -> None:
-        try:
-            self.finish_request(request, client_address)
-        except Exception:
-            self.handle_error(request, client_address)
-        finally:
-            self.shutdown_request(request)
-            self._connection_slots.release()
 
     def handle_error(self, request: _Request, client_address: Any) -> None:
         # A failed handshake (missing/untrusted client cert) is routine, not an incident;
