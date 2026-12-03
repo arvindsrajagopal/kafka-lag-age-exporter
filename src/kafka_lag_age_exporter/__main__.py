@@ -379,15 +379,20 @@ def _build_metrics_server(
     )
 
 
-def _listener_start_failed(consumer: Consumer, detail: str) -> int:
-    """Close the unused consumer and log one config error naming the settings, never values."""
-    consumer.close()
-    # The exception text can name hosts or file paths, so only the fixed detail is logged.
+def _log_config_error(detail: str) -> int:
+    """Log one structured config error and return the configuration-error exit code."""
     logger.error(
         "invalid configuration",
         extra={"error_class": "config", "detail": detail, "hint": _ERROR_HINTS["config"]},
     )
     return _CONFIG_ERROR_EXIT_CODE
+
+
+def _listener_start_failed(consumer: Consumer, detail: str) -> int:
+    """Close the unused consumer and log one config error naming the settings, never values."""
+    consumer.close()
+    # The exception text can name hosts or file paths, so only the fixed detail is logged.
+    return _log_config_error(detail)
 
 
 def serve(
@@ -445,9 +450,7 @@ def serve(
     try:
         probe_server = _build_probe_server(settings, publisher, required_threads, threads_started)
     except OSError, OverflowError:
-        # stop() waits for the serving loop to exit, so the bound listener must start first.
-        metrics_server.start()
-        metrics_server.stop()
+        metrics_server.close()
         return _listener_start_failed(
             consumer, "probe listener could not bind PROBE_HOST/PROBE_PORT"
         )
@@ -508,11 +511,7 @@ def main() -> int:
         )
     except config.ConfigError as exc:
         # One structured, actionable line (the message names the setting), no traceback.
-        logger.error(
-            "invalid configuration",
-            extra={"error_class": "config", "detail": str(exc), "hint": _ERROR_HINTS["config"]},
-        )
-        return _CONFIG_ERROR_EXIT_CODE
+        return _log_config_error(str(exc))
     logging.getLogger().setLevel(logging.getLevelNamesMapping()[settings.log_level])
     log_startup_config(consumer_properties, admin_properties)
     try:
@@ -521,15 +520,7 @@ def main() -> int:
     except KafkaException as exc:
         # The library's message can echo the rejected value, so only a configured name is logged.
         names = {*consumer_properties, *admin_properties}
-        logger.error(
-            "invalid configuration",
-            extra={
-                "error_class": "config",
-                "detail": _rejected_property_detail(str(exc), names),
-                "hint": _ERROR_HINTS["config"],
-            },
-        )
-        return _CONFIG_ERROR_EXIT_CODE
+        return _log_config_error(_rejected_property_detail(str(exc), names))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_args: stop.set())
     return serve(settings, consumer, admin, stop)

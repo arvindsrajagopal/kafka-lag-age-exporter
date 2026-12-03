@@ -116,12 +116,13 @@ def test_an_environment_value_restoring_tls_verification_overrides_the_file(
 
 @pytest.mark.parametrize(("key", "value"), _KEEPING)
 def test_values_keeping_tls_verification_are_accepted(tmp_path: Path, key: str, value: str) -> None:
-    for env in (
-        _env_with(tmp_path, **{_env_name(key): value}),
-        _env_with(tmp_path, f"{key}={value}\n"),
-    ):
-        consumer, _ = build_kafka_client_properties(env, "monitor-group")
-        assert consumer[key].strip() == value.strip()
+    env_only = _env_with(tmp_path, **{_env_name(key): value})
+    consumer, _ = build_kafka_client_properties(env_only, "monitor-group")
+    assert consumer[key].strip() == value.strip()
+
+    from_file = _env_with(tmp_path, f"{key}={value}\n")
+    consumer, _ = build_kafka_client_properties(from_file, "monitor-group")
+    assert consumer[key].strip() == value.strip()
 
 
 def test_absent_tls_verification_properties_are_accepted(tmp_path: Path) -> None:

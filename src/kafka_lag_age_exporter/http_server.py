@@ -14,12 +14,16 @@ from typing import Any, cast
 
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 
-from kafka_lag_age_exporter.probes import _BareErrorHandler, _ListenerHTTPServer, _Request
+from kafka_lag_age_exporter.probes import (
+    MAX_CONCURRENT_CONNECTIONS,
+    BareErrorHandler,
+    ListenerHTTPServer,
+    Request,
+)
 
 logger = logging.getLogger(__name__)
 
 HANDSHAKE_TIMEOUT_SECONDS = 10.0
-MAX_CONCURRENT_CONNECTIONS = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +71,7 @@ class MetricsServerHooks:
     on_iteration: Callable[[], None] | None = None
 
 
-class _MetricsHTTPServer(_ListenerHTTPServer):
+class _MetricsHTTPServer(ListenerHTTPServer):
     """The shared listener base on a plain socket, capped at `max_concurrent_connections`: TLS
     is applied per-connection, inside each request's own handler thread, never at `accept()`."""
 
@@ -89,13 +93,13 @@ class _MetricsHTTPServer(_ListenerHTTPServer):
         if self.on_iteration is not None:
             self.on_iteration()
 
-    def handle_error(self, request: _Request, client_address: Any) -> None:
+    def handle_error(self, request: Request, client_address: Any) -> None:
         # A failed handshake (missing/untrusted client cert) is routine, not an incident;
         # never print raw socket details, and never let it crash the handler thread.
         logger.debug("metrics connection handshake or request failed", exc_info=True)
 
 
-class _MetricsHandler(_BareErrorHandler):
+class _MetricsHandler(BareErrorHandler):
     """Wraps the raw socket with TLS inside this handler thread, so a slow handshake never
     blocks the listener, then serves `/metrics` from the server's `CollectorRegistry`."""
 
@@ -164,6 +168,10 @@ class MetricsServer:
         self._httpd.shutdown()
         self._serve_thread.join()
         self._reload_thread.join()
+        self._httpd.server_close()
+
+    def close(self) -> None:
+        """Release the bound socket of a server that was never started."""
         self._httpd.server_close()
 
     def is_alive(self) -> bool:

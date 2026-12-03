@@ -401,6 +401,15 @@ def test_build_probe_server_healthz_needs_all_three_required_threads() -> None:
         probe_server.stop()
 
 
+@pytest.fixture
+def restore_root_logger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """main() reconfigures logging: restore the root logger for later tests."""
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+
+
+@pytest.mark.usefixtures("restore_root_logger")
 @pytest.mark.parametrize(
     ("env", "named"),
     [
@@ -419,9 +428,6 @@ def test_invalid_configuration_is_one_json_error_line_and_exit_code_2(
 ) -> None:
     """A config error is one structured, actionable log line, not a traceback."""
     monkeypatch.setattr(main_module.os, "environ", env)
-    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
-    monkeypatch.setattr(root, "handlers", list(root.handlers))
-    monkeypatch.setattr(root, "level", root.level)
 
     assert main_module.main() == 2
 
@@ -432,6 +438,19 @@ def test_invalid_configuration_is_one_json_error_line_and_exit_code_2(
     assert lines[0]["error_class"] == "config"
     assert named in lines[0]["detail"]
     assert "Traceback" not in captured.out + captured.err
+
+
+def _json_lines(output: str) -> list[dict[str, Any]]:
+    """Every output line that parses as a JSON object; other lines are skipped."""
+    payloads = []
+    for line in output.splitlines():
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(payload, dict):
+            payloads.append(payload)
+    return payloads
 
 
 def _startup_env(tmp_path: Path) -> dict[str, str]:
@@ -453,14 +472,12 @@ def _startup_env(tmp_path: Path) -> dict[str, str]:
     }
 
 
+@pytest.mark.usefixtures("restore_root_logger")
 def test_settings_load_once_and_the_skew_warning_is_one_json_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Logging is set up before settings load, so load-time warnings are structured."""
     monkeypatch.setattr(main_module.os, "environ", _startup_env(tmp_path))
-    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
-    monkeypatch.setattr(root, "handlers", list(root.handlers))
-    monkeypatch.setattr(root, "level", root.level)
     loads: list[Settings] = []
     real_load = main_module.config.load_settings
 
@@ -477,13 +494,18 @@ def test_settings_load_once_and_the_skew_warning_is_one_json_line(
 
     assert len(loads) == 1
     captured = capsys.readouterr()
-    skew_lines = [line for line in (captured.out + captured.err).splitlines() if "SKEW" in line]
+    skew_lines = [
+        payload
+        for payload in _json_lines(captured.out + captured.err)
+        if payload.get("setting") == "MAX_PAIR_SKEW_SECONDS"
+    ]
     assert len(skew_lines) == 1
-    payload = json.loads(skew_lines[0])
+    payload = skew_lines[0]
     assert payload["level"] == "WARNING"
     assert payload["setting"] == "MAX_PAIR_SKEW_SECONDS"
 
 
+@pytest.mark.usefixtures("restore_root_logger")
 @pytest.mark.parametrize(
     ("kafka_env", "named", "value"),
     [
@@ -514,9 +536,6 @@ def test_rejected_kafka_property_is_one_json_error_line_and_exit_code_2(
 ) -> None:
     """A property the Kafka client rejects is a config error naming it, never its value."""
     monkeypatch.setattr(main_module.os, "environ", {**_startup_env(tmp_path), **kafka_env})
-    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
-    monkeypatch.setattr(root, "handlers", list(root.handlers))
-    monkeypatch.setattr(root, "level", root.level)
     monkeypatch.setattr(main_module, "serve", lambda *_args: 0)
 
     assert main_module.main() == 2
@@ -531,13 +550,11 @@ def test_rejected_kafka_property_is_one_json_error_line_and_exit_code_2(
     assert "Traceback" not in captured.out + captured.err
 
 
+@pytest.mark.usefixtures("restore_root_logger")
 def test_rejected_kafka_property_not_named_in_the_message_gets_a_generic_detail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(main_module.os, "environ", _startup_env(tmp_path))
-    root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
-    monkeypatch.setattr(root, "handlers", list(root.handlers))
-    monkeypatch.setattr(root, "level", root.level)
 
     def rejecting_admin(_properties: dict[str, str]) -> Any:
         raise KafkaException(KafkaError(KafkaError._INVALID_ARG, "echoed secret-value"))
@@ -568,6 +585,7 @@ def _listener_env(tls: Tls, tmp_path: Path, **overrides: str) -> dict[str, str]:
     }
 
 
+@pytest.mark.usefixtures("restore_root_logger")
 @pytest.mark.parametrize(
     ("case", "named"),
     [
@@ -602,9 +620,6 @@ def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_2(
         }[case]
         env = _listener_env(tls, tmp_path, **overrides)
         monkeypatch.setattr(main_module.os, "environ", env)
-        root = logging.getLogger()  # main() reconfigures logging: restore it for later tests
-        monkeypatch.setattr(root, "handlers", list(root.handlers))
-        monkeypatch.setattr(root, "level", root.level)
         consumer = _RecordingClient()
         monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: consumer)
         monkeypatch.setattr(main_module, "AdminClient", lambda _p: object())

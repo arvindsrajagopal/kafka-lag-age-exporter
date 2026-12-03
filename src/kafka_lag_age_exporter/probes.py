@@ -13,10 +13,9 @@ from typing import Any, Protocol, cast
 
 # Matches socketserver's own `_RequestType`/`_RetAddress` (both `Any` upstream for the address)
 # so overriding `process_request`/`handle_error` doesn't narrow the base signature.
-_Request = socket.socket | tuple[bytes, socket.socket]
+Request = socket.socket | tuple[bytes, socket.socket]
 
 MIN_MAX_HEARTBEAT_AGE_SECONDS = 60.0
-PROBE_MAX_CONCURRENT_CONNECTIONS = 16
 PROBE_IDLE_TIMEOUT_SECONDS = 5.0
 
 
@@ -68,7 +67,10 @@ def healthz_ok(
     return all(thread.is_alive(now, max_age_seconds) for thread in required_threads)
 
 
-class _ListenerHTTPServer(ThreadingHTTPServer):
+MAX_CONCURRENT_CONNECTIONS = 16
+
+
+class ListenerHTTPServer(ThreadingHTTPServer):
     """Shared base for both listeners: daemon handler threads, no reverse-DNS lookup at bind,
     and a cap on concurrent connections (excess ones are closed at accept)."""
 
@@ -94,31 +96,28 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
         self.server_name = cast(str, host)
         self.server_port = port
 
-    def process_request(self, request: _Request, client_address: Any) -> None:
+    def process_request(self, request: Request, client_address: Any) -> None:
         """Refuse a connection when every slot is taken; otherwise serve it on its own thread."""
-        slots = self._connection_slots
-        if not slots.acquire(blocking=False):
+        if not self._connection_slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
         thread = threading.Thread(
-            target=self._process_capped_request, args=(request, client_address, slots)
+            target=self._process_capped_request, args=(request, client_address)
         )
         thread.daemon = self.daemon_threads
         thread.start()
 
-    def _process_capped_request(
-        self, request: _Request, client_address: Any, slots: threading.Semaphore
-    ) -> None:
+    def _process_capped_request(self, request: Request, client_address: Any) -> None:
         try:
             self.finish_request(request, client_address)
         except Exception:
             self.handle_error(request, client_address)
         finally:
             self.shutdown_request(request)
-            slots.release()
+            self._connection_slots.release()
 
 
-class _BareErrorHandler(BaseHTTPRequestHandler):
+class BareErrorHandler(BaseHTTPRequestHandler):
     """Shared handler base: every error, ours or the stdlib's, is a bare status line."""
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
@@ -134,7 +133,7 @@ class _BareErrorHandler(BaseHTTPRequestHandler):
         return self.path.partition("?")[0]
 
 
-class _ProbeHTTPServer(_ListenerHTTPServer):
+class _ProbeHTTPServer(ListenerHTTPServer):
     """The shared listener base on a plain socket serving `/healthz` and `/readyz`, capped at
     `max_concurrent_connections`, closing a connection idle for `idle_timeout_seconds`."""
 
@@ -152,7 +151,7 @@ class _ProbeHTTPServer(_ListenerHTTPServer):
         self.idle_timeout_seconds = idle_timeout_seconds
 
 
-class _ProbeHandler(_BareErrorHandler):
+class _ProbeHandler(BareErrorHandler):
     """Serves minimal `ok`/`not ready` bodies only: no Kafka details, state, or error text."""
 
     def setup(self) -> None:
@@ -198,7 +197,7 @@ class ProbeServer:
         bind_address: tuple[str, int],
         healthz: Callable[[], bool],
         readyz: Callable[[], bool],
-        max_concurrent_connections: int = PROBE_MAX_CONCURRENT_CONNECTIONS,
+        max_concurrent_connections: int = MAX_CONCURRENT_CONNECTIONS,
         idle_timeout_seconds: float = PROBE_IDLE_TIMEOUT_SECONDS,
     ) -> None:
         self._httpd = _ProbeHTTPServer(

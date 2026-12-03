@@ -94,12 +94,9 @@ _MINIMUMS: dict[str, tuple[str, float]] = {
 }
 
 
-def _check_range(
-    name: str, value: float, low: float, high: float, limits: str | None = None
-) -> None:
-    """`limits` describes the bounds when they come from other settings."""
+def _check_range(name: str, value: float, low: float, high: float) -> None:
     if not (low <= value <= high):
-        raise ConfigError(f"{name} must be between {limits or f'{low} and {high}'}")
+        raise ConfigError(f"{name} must be between {low} and {high}")
 
 
 def _check_bounds(name: str, value: float) -> None:
@@ -238,20 +235,16 @@ def _load_lag_age_history(env: Mapping[str, str], interval: float) -> tuple[floa
         )
     if fine > maximum:
         raise ConfigError("LAG_AGE_FINE_HISTORY_SECONDS must be <= LAG_AGE_MAX_HISTORY_SECONDS")
-    _check_range(
-        "LAG_AGE_MAX_HISTORY_SECONDS",
-        maximum,
-        fine,
-        _MAX_HISTORY_LIMIT_SECONDS,
-        f"LAG_AGE_FINE_HISTORY_SECONDS and {_MAX_HISTORY_LIMIT_SECONDS}",
-    )
-    _check_range(
-        "LAG_AGE_COARSE_STEP_SECONDS",
-        step,
-        interval,
-        fine,
-        "COLLECTION_INTERVAL_SECONDS and LAG_AGE_FINE_HISTORY_SECONDS",
-    )
+    if not (fine <= maximum <= _MAX_HISTORY_LIMIT_SECONDS):
+        raise ConfigError(
+            "LAG_AGE_MAX_HISTORY_SECONDS must be between LAG_AGE_FINE_HISTORY_SECONDS and "
+            f"{_MAX_HISTORY_LIMIT_SECONDS}"
+        )
+    if not (interval <= step <= fine):
+        raise ConfigError(
+            "LAG_AGE_COARSE_STEP_SECONDS must be between COLLECTION_INTERVAL_SECONDS and "
+            "LAG_AGE_FINE_HISTORY_SECONDS"
+        )
     bound = lag_age_history_entry_bound(interval, fine, step, maximum)
     if bound > _MAX_HISTORY_ENTRIES:
         raise ConfigError(

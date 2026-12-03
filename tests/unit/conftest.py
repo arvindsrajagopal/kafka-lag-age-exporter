@@ -1,17 +1,19 @@
-"""Shared unit-test fixtures: openssl-generated mTLS test certs.
+"""Shared unit-test fixtures: openssl-generated mTLS test certs and raw-socket helpers.
 
-Certs are generated at test time into `tmp_path`; nothing is committed.
+Certs are generated once per test session and copied into each test's `tmp_path`; nothing is
+committed.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import ssl
 import subprocess
 import time
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -130,15 +132,17 @@ class Tls:
     untrusted_client_key: Path
 
 
-@pytest.fixture
-def tls(tmp_path: Path) -> Tls:
-    server_ca_cert, server_ca_key = make_ca(tmp_path, "server")
-    server_cert, server_key = issue_cert(tmp_path, "server", server_ca_cert, server_ca_key)
-    client_ca_cert, client_ca_key = make_ca(tmp_path, "client")
-    client_cert, client_key = issue_cert(tmp_path, "client", client_ca_cert, client_ca_key)
-    untrusted_ca_cert, untrusted_ca_key = make_ca(tmp_path, "untrusted")
+@pytest.fixture(scope="session")
+def _tls_originals(tmp_path_factory: pytest.TempPathFactory) -> Tls:
+    """Generate the RSA keys and certs once per session; `tls` hands each test its own copy."""
+    out = tmp_path_factory.mktemp("tls")
+    server_ca_cert, server_ca_key = make_ca(out, "server")
+    server_cert, server_key = issue_cert(out, "server", server_ca_cert, server_ca_key)
+    client_ca_cert, client_ca_key = make_ca(out, "client")
+    client_cert, client_key = issue_cert(out, "client", client_ca_cert, client_ca_key)
+    untrusted_ca_cert, untrusted_ca_key = make_ca(out, "untrusted")
     untrusted_client_cert, untrusted_client_key = issue_cert(
-        tmp_path, "untrusted-client", untrusted_ca_cert, untrusted_ca_key
+        out, "untrusted-client", untrusted_ca_cert, untrusted_ca_key
     )
     return Tls(
         server_ca_cert=server_ca_cert,
@@ -151,6 +155,16 @@ def tls(tmp_path: Path) -> Tls:
         untrusted_client_cert=untrusted_client_cert,
         untrusted_client_key=untrusted_client_key,
     )
+
+
+@pytest.fixture
+def tls(_tls_originals: Tls, tmp_path: Path) -> Tls:
+    """Per-test copies in `tmp_path`, since rotation tests overwrite the files in place."""
+    copies: dict[str, Path] = {}
+    for field in fields(Tls):
+        source: Path = getattr(_tls_originals, field.name)
+        copies[field.name] = Path(shutil.copyfile(source, tmp_path / source.name))
+    return Tls(**copies)
 
 
 def client_context(
@@ -194,3 +208,26 @@ def wait_for_port(port: int, timeout: float = 5.0) -> None:
         except OSError:
             time.sleep(0.05)
     raise AssertionError(f"nothing listening on port {port} after {timeout}s")
+
+
+def raw_exchange(
+    port: int, request: bytes, context: ssl.SSLContext | None = None
+) -> tuple[bytes, bytes]:
+    """Send raw request bytes, over TLS when `context` is given; return the response head and
+    body once the server closes."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as raw:
+        conn = raw if context is None else context.wrap_socket(raw, server_hostname="localhost")
+        with conn:
+            conn.sendall(request)
+            data = b""
+            while chunk := conn.recv(4096):
+                data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    return head, body
+
+
+def closed_by_server(conn: socket.socket) -> bool:
+    try:
+        return conn.recv(1) == b""
+    except ConnectionResetError:
+        return True

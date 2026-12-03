@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 
 import pytest
+from conftest import closed_by_server, raw_exchange
 
 from kafka_lag_age_exporter.probes import (
     Heartbeat,
@@ -161,49 +162,38 @@ def test_unknown_path_is_not_found() -> None:
         server.stop()
 
 
-@pytest.mark.parametrize("ready", [True, False], ids=["ready", "not-ready"])
-@pytest.mark.parametrize("path", ["/healthz", "/readyz"])
-@pytest.mark.parametrize("suffix", ["?x=1", "?x=1#frag", "?"])
-def test_query_is_ignored_when_matching(path: str, suffix: str, ready: bool) -> None:
-    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: ready, readyz=lambda: ready)
+def test_query_is_ignored_when_matching() -> None:
+    ready = [True]
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: ready[0], readyz=lambda: ready[0])
     server.start()
     try:
-        assert _get(server.port, path + suffix) == _get(server.port, path)
+        for state in (True, False):
+            ready[0] = state
+            for path in ("/healthz", "/readyz"):
+                for suffix in ("?x=1", "?x=1#frag", "?"):
+                    case = (state, path, suffix)
+                    assert _get(server.port, path + suffix) == _get(server.port, path), case
     finally:
         server.stop()
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/unknown?x=1",
-        "/healthzz?x=1",
-        "/readyz/?x=1",
-        "/healthz/",
-        "/HEALTHZ",
-        "/%68ealthz",
-        "/healthz#frag",
-        "/readyz#frag",
-    ],
-)
-def test_other_paths_stay_bare_not_found_with_or_without_a_query(path: str) -> None:
+def test_other_paths_stay_bare_not_found_with_or_without_a_query() -> None:
     server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
     server.start()
     try:
-        assert _get(server.port, path) == (404, b"")
+        for path in (
+            "/unknown?x=1",
+            "/healthzz?x=1",
+            "/readyz/?x=1",
+            "/healthz/",
+            "/HEALTHZ",
+            "/%68ealthz",
+            "/healthz#frag",
+            "/readyz#frag",
+        ):
+            assert _get(server.port, path) == (404, b""), path
     finally:
         server.stop()
-
-
-def _raw_exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
-    """Send raw request bytes; return the response head and body once the server closes."""
-    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as conn:
-        conn.sendall(request)
-        data = b""
-        while chunk := conn.recv(4096):
-            data += chunk
-    head, _, body = data.partition(b"\r\n\r\n")
-    return head, body
 
 
 @pytest.mark.parametrize(
@@ -221,7 +211,7 @@ def test_malformed_or_unsupported_request_gets_a_bare_status(
     server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
     server.start()
     try:
-        head, body = _raw_exchange(server.port, request_bytes)
+        head, body = raw_exchange(server.port, request_bytes)
         status_line, *headers = head.split(b"\r\n")
         assert int(status_line.split(b" ")[1]) == status
         assert b"Content-Length: 0" in headers
@@ -244,20 +234,13 @@ def _small_server(idle_timeout_seconds: float) -> ProbeServer:
     )
 
 
-def _closed_by_server(conn: socket.socket) -> bool:
-    try:
-        return conn.recv(1) == b""
-    except ConnectionResetError:
-        return True
-
-
 def test_idle_connection_is_closed_after_the_timeout() -> None:
     server = _small_server(idle_timeout_seconds=0.2)
     server.start()
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as idle:
             started = time.monotonic()
-            assert _closed_by_server(idle)
+            assert closed_by_server(idle)
             assert time.monotonic() - started < 2.0
     finally:
         server.stop()
@@ -269,7 +252,7 @@ def test_connection_stalled_mid_request_is_closed_after_the_timeout() -> None:
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as stalled:
             stalled.sendall(b"GET /healthz HTTP/1.1\r\n")
-            assert _closed_by_server(stalled)
+            assert closed_by_server(stalled)
     finally:
         server.stop()
 
@@ -281,7 +264,7 @@ def test_connection_beyond_the_cap_is_closed_immediately() -> None:
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as extra:
             started = time.monotonic()
-            assert _closed_by_server(extra)
+            assert closed_by_server(extra)
             assert time.monotonic() - started < 2.0
     finally:
         for conn in held:

@@ -1,6 +1,6 @@
 """Unit tests for the mTLS metrics server: valid/missing/untrusted client certs,
 a stalled client not blocking others, and cert rotation. Test certs are openssl-generated
-at test time into `tmp_path`; nothing is committed."""
+once per session and copied into `tmp_path`; nothing is committed."""
 
 from __future__ import annotations
 
@@ -13,7 +13,16 @@ from http import HTTPStatus
 from pathlib import Path
 
 import pytest
-from conftest import Tls, client_context, issue_cert, make_ca, scrape, touch_forward
+from conftest import (
+    Tls,
+    client_context,
+    closed_by_server,
+    issue_cert,
+    make_ca,
+    raw_exchange,
+    scrape,
+    touch_forward,
+)
 from prometheus_client import CollectorRegistry, Counter
 
 from kafka_lag_age_exporter.http_server import (
@@ -222,33 +231,19 @@ def test_unknown_path_is_not_found(tls: Tls) -> None:
         server.stop()
 
 
-def _raw_tls_exchange(port: int, context: ssl.SSLContext, request: bytes) -> tuple[bytes, bytes]:
-    """Send raw request bytes over mTLS; return the response head and body once it closes."""
-    with (
-        socket.create_connection(("127.0.0.1", port), timeout=5.0) as raw,
-        context.wrap_socket(raw, server_hostname="localhost") as tls_sock,
-    ):
-        tls_sock.sendall(request)
-        data = b""
-        while chunk := tls_sock.recv(4096):
-            data += chunk
-    head, _, body = data.partition(b"\r\n\r\n")
-    return head, body
-
-
-@pytest.mark.parametrize("path", ["/metrics?x=1", "/metrics?x=1#frag", "/metrics?"])
-def test_query_is_ignored_when_matching(tls: Tls, path: str) -> None:
+def test_query_is_ignored_when_matching(tls: Tls) -> None:
     server = _start_server(tls)
     try:
         context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
-        plain_head, _ = _raw_tls_exchange(server.port, context, b"GET /metrics HTTP/1.0\r\n\r\n")
-        request = f"GET {path} HTTP/1.0\r\n\r\n".encode()
-        head, body = _raw_tls_exchange(server.port, context, request)
-        status_line, *headers = head.split(b"\r\n")
-        assert int(status_line.split(b" ")[1]) == HTTPStatus.OK
-        assert _content_type(headers) == _content_type(plain_head.split(b"\r\n"))
-        assert _content_type(headers).startswith(b"Content-Type: text/plain")
-        assert b"probe_total" in body
+        for path in ("/metrics?x=1", "/metrics?x=1#frag", "/metrics?"):
+            plain_head, _ = raw_exchange(server.port, b"GET /metrics HTTP/1.0\r\n\r\n", context)
+            request = f"GET {path} HTTP/1.0\r\n\r\n".encode()
+            head, body = raw_exchange(server.port, request, context)
+            status_line, *headers = head.split(b"\r\n")
+            assert int(status_line.split(b" ")[1]) == HTTPStatus.OK, path
+            assert _content_type(headers) == _content_type(plain_head.split(b"\r\n")), path
+            assert _content_type(headers).startswith(b"Content-Type: text/plain"), path
+            assert b"probe_total" in body, path
     finally:
         server.stop()
 
@@ -257,14 +252,12 @@ def _content_type(headers: list[bytes]) -> bytes:
     return next(h for h in headers if h.startswith(b"Content-Type:"))
 
 
-@pytest.mark.parametrize(
-    "path", ["/other?x=1", "/metricss?x=1", "/metrics/", "/METRICS", "/metrics#frag"]
-)
-def test_other_paths_stay_bare_not_found_with_or_without_a_query(tls: Tls, path: str) -> None:
+def test_other_paths_stay_bare_not_found_with_or_without_a_query(tls: Tls) -> None:
     server = _start_server(tls)
     try:
         context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
-        assert scrape(server.port, context, path=path) == (HTTPStatus.NOT_FOUND, b"")
+        for path in ("/other?x=1", "/metricss?x=1", "/metrics/", "/METRICS", "/metrics#frag"):
+            assert scrape(server.port, context, path=path) == (HTTPStatus.NOT_FOUND, b""), path
     finally:
         server.stop()
 
@@ -284,7 +277,7 @@ def test_malformed_or_unsupported_request_gets_a_bare_status(
     server = _start_server(tls)
     try:
         context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
-        head, body = _raw_tls_exchange(server.port, context, request_bytes)
+        head, body = raw_exchange(server.port, request_bytes, context)
         status_line, *headers = head.split(b"\r\n")
         assert int(status_line.split(b" ")[1]) == status
         assert b"Content-Length: 0" in headers
@@ -292,13 +285,6 @@ def test_malformed_or_unsupported_request_gets_a_bare_status(
         assert b"garbage" not in head and b"POST" not in head
     finally:
         server.stop()
-
-
-def _closed_by_server(conn: socket.socket) -> bool:
-    try:
-        return conn.recv(1) == b""
-    except ConnectionResetError:
-        return True
 
 
 def test_connection_beyond_the_cap_is_closed_and_a_freed_slot_serves_a_scrape(tls: Tls) -> None:
@@ -311,7 +297,7 @@ def test_connection_beyond_the_cap_is_closed_and_a_freed_slot_serves_a_scrape(tl
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as extra:
             started = time.monotonic()
-            assert _closed_by_server(extra)
+            assert closed_by_server(extra)
             assert time.monotonic() - started < 2.0
 
         held.pop().close()
@@ -332,7 +318,7 @@ def test_client_that_never_sends_a_client_hello_is_closed_after_the_handshake_ti
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as silent:
             started = time.monotonic()
-            assert _closed_by_server(silent)
+            assert closed_by_server(silent)
             elapsed = time.monotonic() - started
             assert 0.2 < elapsed < 2.0
     finally:

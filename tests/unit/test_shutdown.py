@@ -47,8 +47,9 @@ def _thread(target_event: threading.Event, delay: float = 0.0) -> Iterator[threa
     release = threading.Event()
 
     def run() -> None:
-        while not (target_event.wait(0.01) or release.is_set()):
-            pass
+        # The exit path sets `release` before `target_event`, so this wait always wakes and the
+        # delay is then skipped.
+        target_event.wait()
         if not release.is_set():
             release.wait(delay)
 
