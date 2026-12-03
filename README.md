@@ -353,6 +353,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Symptom | Look at |
 |---|---|
 | Exit code 2 at start | The JSON error line names the setting or Kafka property |
+| Exit code 1 at start | A listener could not bind or load its TLS files; the JSON line names the settings; systemd retries |
 | Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
 | `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
 | `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers or an overloaded exporter |
@@ -391,7 +392,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Kubernetes resources and Secrets `backlog-drain-exporter*`, ServiceMonitor `serverName` `backlog-drain-exporter` | `kafka-lag-age-exporter*`: recreate the Secrets, and reissue the server certificate with DNS SAN `kafka-lag-age-exporter` ([deploy/k8s](deploy/k8s/README.md)), or scrapes fail TLS |
 | Looser setting checks | Rejected at start-up: non-finite numbers, ports outside 1–65535, metrics and probe listeners on the same address, reload interval below 1, request timeout not above 0, grace below 0, empty `MONITORING_GROUP_ID`, `LOG_LEVEL` not one of the five levels |
 | Kafka properties could turn off TLS verification | Values that turn off certificate or hostname verification (`KAFKA_ENABLE_SSL_CERTIFICATE_VERIFICATION=false`, `KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM=none`) are rejected |
-| Start-up errors | Configuration, Kafka-client and listener start-up errors exit with code 2 and one JSON line that names no value; the systemd unit no longer restarts on exit 2 |
+| Start-up errors | Configuration and rejected Kafka properties exit with code 2, which the systemd unit does not restart; listener start-up failures (bind, TLS file) exit 1 and are retried. Each logs one JSON line that names no value |
 | No listener limits | 16 concurrent connections per listener, 10 s metrics TLS handshake, 5 s probe idle timeout, query strings ignored, bodiless error responses |
 
 ## License

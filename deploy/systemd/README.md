@@ -19,5 +19,5 @@ Install:
 The unit sets `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true` and
 makes every path in the table read-only: the exporter writes nothing to disk, like the container's
 read-only root filesystem. Renew certificates as another user (e.g. root); the exporter only reads
-them and reloads on change. Exit code 2 is a start-up error, which `RestartPreventExitStatus=2` never
-restarts: `journalctl -u kafka-lag-age-exporter` shows its JSON line naming the setting or Kafka property.
+them and reloads on change. Exit 2 (config error) is never restarted; listener bind or TLS-file
+failures exit 1 and are retried. `journalctl -u kafka-lag-age-exporter` shows the JSON line naming the setting.

@@ -42,6 +42,7 @@ _POLL_SHUTDOWN_RESERVE_SECONDS = 2.0  # Part of that bound kept for the poll thr
 _BOOTSTRAP_PROGRESS_LOG_INTERVAL_SECONDS = 30.0  # bootstrap replay progress
 _DEGRADED_REPEAT_SECONDS = 60.0  # A persisting degradation is re-logged at most this often
 _CONFIG_ERROR_EXIT_CODE = 2  # the usual exit code for a usage or configuration error
+_LISTENER_START_EXIT_CODE = 1  # a held port or a half-written certificate can clear on restart
 _ERROR_HINTS = {  # actionable, secret-free text per error class
     "config": "invalid configuration; the startup error names the setting",
     "auth": "TLS/SASL or ACL failure; check credentials and the README's required ACLs",
@@ -301,7 +302,7 @@ def shutdown(
     timeout_seconds: float = _SHUTDOWN_TIMEOUT_SECONDS,
     poll_reserve_seconds: float = _POLL_SHUTDOWN_RESERVE_SECONDS,
 ) -> None:
-    """Stop the cycle, then the poll thread, close the consumer if it exited, then the listeners."""
+    """Stop cycle and poll thread; close the consumer once the poll thread exits; stop listeners."""
     stop.set()
     deadline = time.monotonic() + timeout_seconds
     handles.scheduler_thread.join(timeout=max(0.0, timeout_seconds - poll_reserve_seconds))
@@ -390,7 +391,8 @@ def _listener_start_failed(consumer: Consumer, detail: str) -> int:
     """Close the unused consumer and log one config error naming the settings, never values."""
     consumer.close()
     # The exception text can name hosts or file paths, so only the fixed detail is logged.
-    return _log_config_error(detail)
+    _log_config_error(detail)
+    return _LISTENER_START_EXIT_CODE
 
 
 def serve(

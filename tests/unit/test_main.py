@@ -611,7 +611,7 @@ def _listener_env(tls: Tls, tmp_path: Path, **overrides: str) -> dict[str, str]:
         ("garbage-certificate", "METRICS_TLS_"),
     ],
 )
-def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_2(
+def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_1(
     case: str,
     named: str,
     tls: Tls,
@@ -619,7 +619,7 @@ def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_2(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A listener that cannot start is a config error naming its settings, never their values."""
+    """A listener that cannot start exits 1 with one error naming its settings, never values."""
     garbage = tmp_path / "garbage-cert.pem"
     garbage.write_bytes(b"\x00not a certificate\xff" * 8)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
@@ -639,7 +639,7 @@ def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_2(
         monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: consumer)
         monkeypatch.setattr(main_module, "AdminClient", lambda _p: object())
         monkeypatch.setattr(main_module.signal, "signal", lambda *_args: None)
-        assert main_module.main() == 2
+        assert main_module.main() == 1  # retried by systemd: a held port or new cert can clear
     captured = capsys.readouterr()
     output = captured.out + captured.err
     errors = [json.loads(line) for line in captured.out.splitlines() if '"ERROR"' in line]

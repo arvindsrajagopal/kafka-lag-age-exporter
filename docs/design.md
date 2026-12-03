@@ -85,7 +85,8 @@ sequenceDiagram
 
 ## 3. Start-up, readiness and health
 1. Invalid configuration: one JSON error line naming the setting or Kafka property, exit code 2.
-2. The listeners start; `/readyz` answers `not ready`.
+2. The listeners start; `/readyz` answers `not ready`. A listener that cannot start (bind, TLS
+   file) logs the same kind of line and exits 1, so systemd retries it.
 3. Every `__consumer_offsets` partition is assigned from the beginning (if Kafka is unreachable,
    this is retried every interval; the process never exits for it) and replayed. Cycles run but
    publish no business values until every partition has passed the barrier once.
