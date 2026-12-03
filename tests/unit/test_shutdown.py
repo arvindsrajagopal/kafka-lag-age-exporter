@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+
+import pytest
 
 from kafka_lag_age_exporter import __main__ as main_module
 
@@ -15,12 +18,27 @@ _RESERVE = 0.2
 _TOLERANCE = 0.15
 
 
+_SKIPPED_CLOSE = "poll thread did not stop in time; consumer close skipped"
+
+
 class _Consumer:
     def __init__(self) -> None:
-        self.closed = False
+        self.close_calls = 0
+
+    @property
+    def closed(self) -> bool:
+        return self.close_calls > 0
 
     def close(self) -> None:
-        self.closed = True
+        self.close_calls += 1
+
+
+class _Listener:
+    def __init__(self) -> None:
+        self.stopped = False
+
+    def stop(self) -> None:
+        self.stopped = True
 
 
 @contextmanager
@@ -50,18 +68,32 @@ def _shutdown(
     scheduler: threading.Thread,
     poll: threading.Thread,
     consumer: _Consumer,
+    listeners: tuple[_Listener, _Listener] | None = None,
 ) -> float:
     started = time.monotonic()
-    main_module.shutdown(
+    metrics, probe = listeners if listeners is not None else (None, None)
+    result = main_module.shutdown(  # type: ignore[func-returns-value]
         stop=stop,
         handles=main_module.ServeHandles(
-            scheduler_thread=scheduler, poll_stop=poll_stop, poll_thread=poll
+            scheduler_thread=scheduler,
+            poll_stop=poll_stop,
+            poll_thread=poll,
+            probe_server=probe,  # type: ignore[arg-type]
+            metrics_server=metrics,  # type: ignore[arg-type]
         ),
         consumer=consumer,  # type: ignore[arg-type]
         timeout_seconds=_TIMEOUT,
         poll_reserve_seconds=_RESERVE,
     )
+    # serve() returns its fixed exit code after shutdown, so shutdown has nothing to report.
+    assert result is None
     return time.monotonic() - started
+
+
+def _skipped_close_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r for r in caplog.records if r.levelno == logging.WARNING and r.message == _SKIPPED_CLOSE
+    ]
 
 
 def test_stuck_cycle_leaves_the_reserve_for_the_poll_thread() -> None:
@@ -80,8 +112,37 @@ def test_both_threads_stuck_stay_within_one_total_deadline() -> None:
     consumer = _Consumer()
     with _thread(never) as scheduler, _thread(never) as poll:
         elapsed = _shutdown(stop, poll_stop, scheduler, poll, consumer)
-    assert consumer.closed
+    assert not consumer.closed
     assert _TIMEOUT - _TOLERANCE <= elapsed <= _TIMEOUT + _TOLERANCE
+
+
+def test_stuck_poll_thread_skips_close_warns_once_and_still_stops_listeners(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop, poll_stop, never = threading.Event(), threading.Event(), threading.Event()
+    consumer, listeners = _Consumer(), (_Listener(), _Listener())
+    caplog.set_level(logging.INFO, logger=main_module.__name__)
+    with _thread(stop) as scheduler, _thread(never) as poll:
+        elapsed = _shutdown(stop, poll_stop, scheduler, poll, consumer, listeners)
+        assert poll.is_alive()
+    assert consumer.close_calls == 0
+    assert len(_skipped_close_warnings(caplog)) == 1
+    assert all(listener.stopped for listener in listeners)
+    assert any(r.message == "shutdown complete" for r in caplog.records)
+    assert elapsed <= _TIMEOUT + _TOLERANCE
+
+
+def test_exited_poll_thread_closes_the_consumer_once_without_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop, poll_stop = threading.Event(), threading.Event()
+    consumer, listeners = _Consumer(), (_Listener(), _Listener())
+    caplog.set_level(logging.INFO, logger=main_module.__name__)
+    with _thread(stop) as scheduler, _thread(poll_stop) as poll:
+        _shutdown(stop, poll_stop, scheduler, poll, consumer, listeners)
+    assert consumer.close_calls == 1
+    assert _skipped_close_warnings(caplog) == []
+    assert all(listener.stopped for listener in listeners)
 
 
 def test_quick_cycle_lets_the_poll_thread_use_the_remaining_budget() -> None:

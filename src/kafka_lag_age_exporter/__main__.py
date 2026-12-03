@@ -301,14 +301,22 @@ def shutdown(
     timeout_seconds: float = _SHUTDOWN_TIMEOUT_SECONDS,
     poll_reserve_seconds: float = _POLL_SHUTDOWN_RESERVE_SECONDS,
 ) -> None:
-    """Stop new cycles, finish or abandon the current one, close the consumer, then the
-    listeners; the cycle gets `timeout_seconds - poll_reserve_seconds`, the poll thread the rest."""
+    """Stop new cycles, finish or abandon the current one, close the consumer once its poll
+    thread has exited, then the listeners; the cycle gets `timeout_seconds - poll_reserve_seconds`,
+    the poll thread the rest."""
     stop.set()
     deadline = time.monotonic() + timeout_seconds
     handles.scheduler_thread.join(timeout=max(0.0, timeout_seconds - poll_reserve_seconds))
     handles.poll_stop.set()
     handles.poll_thread.join(timeout=max(0.0, deadline - time.monotonic()))
-    consumer.close()
+    if handles.poll_thread.is_alive():
+        # Closing the consumer while the poll thread is still inside a consumer call is unsafe.
+        logger.warning(
+            "poll thread did not stop in time; consumer close skipped",
+            extra={"timeout_seconds": timeout_seconds},
+        )
+    else:
+        consumer.close()
     if handles.metrics_server is not None:
         handles.metrics_server.stop()
     if handles.probe_server is not None:
