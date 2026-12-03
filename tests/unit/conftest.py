@@ -213,8 +213,7 @@ def wait_for_port(port: int, timeout: float = 5.0) -> None:
 def raw_exchange(
     port: int, request: bytes, context: ssl.SSLContext | None = None
 ) -> tuple[bytes, bytes]:
-    """Send raw request bytes, over TLS when `context` is given; return the response head and
-    body once the server closes."""
+    """Send raw bytes (over TLS given `context`); return (head, body) once the server closes."""
     with socket.create_connection(("127.0.0.1", port), timeout=5.0) as raw:
         conn = raw if context is None else context.wrap_socket(raw, server_hostname="localhost")
         with conn:

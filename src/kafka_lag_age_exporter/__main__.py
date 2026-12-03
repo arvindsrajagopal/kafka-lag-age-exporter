@@ -301,9 +301,7 @@ def shutdown(
     timeout_seconds: float = _SHUTDOWN_TIMEOUT_SECONDS,
     poll_reserve_seconds: float = _POLL_SHUTDOWN_RESERVE_SECONDS,
 ) -> None:
-    """Stop new cycles, finish or abandon the current one, close the consumer once its poll
-    thread has exited, then the listeners; the cycle gets `timeout_seconds - poll_reserve_seconds`,
-    the poll thread the rest."""
+    """Stop the cycle, then the poll thread, close the consumer if it exited, then the listeners."""
     stop.set()
     deadline = time.monotonic() + timeout_seconds
     handles.scheduler_thread.join(timeout=max(0.0, timeout_seconds - poll_reserve_seconds))
@@ -514,12 +512,18 @@ def main() -> int:
         return _log_config_error(str(exc))
     logging.getLogger().setLevel(logging.getLevelNamesMapping()[settings.log_level])
     log_startup_config(consumer_properties, admin_properties)
+    names = {*consumer_properties, *admin_properties}
+    # The library raises TypeError/ValueError, not KafkaException, for some rejected values
+    # (a callback property given as a string). Its message can echo the rejected value, so only
+    # a configured name is logged.
     try:
         consumer = offsets_stream.create_consumer(consumer_properties)
+    except (KafkaException, TypeError, ValueError) as exc:
+        return _log_config_error(_rejected_property_detail(str(exc), names))
+    try:
         admin = AdminClient(dict(admin_properties))
-    except KafkaException as exc:
-        # The library's message can echo the rejected value, so only a configured name is logged.
-        names = {*consumer_properties, *admin_properties}
+    except (KafkaException, TypeError, ValueError) as exc:
+        consumer.close()
         return _log_config_error(_rejected_property_detail(str(exc), names))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_args: stop.set())

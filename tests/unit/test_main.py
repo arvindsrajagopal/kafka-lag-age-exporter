@@ -523,8 +523,17 @@ def test_settings_load_once_and_the_skew_warning_is_one_json_line(
             "enable.ssl.certificate.verification",
             "maybe",
         ),
+        ({"KAFKA_PROPERTIES_FILE": "error_cb=foo-callback\n"}, "error_cb", "foo-callback"),
     ],
-    ids=["unknown-name", "bad-int", "bad-enum", "out-of-range", "bad-ca-path", "bad-bool"],
+    ids=[
+        "unknown-name",
+        "bad-int",
+        "bad-enum",
+        "out-of-range",
+        "bad-ca-path",
+        "bad-bool",
+        "string-callback",
+    ],
 )
 def test_rejected_kafka_property_is_one_json_error_line_and_exit_code_2(
     kafka_env: dict[str, str],
@@ -535,6 +544,10 @@ def test_rejected_kafka_property_is_one_json_error_line_and_exit_code_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A property the Kafka client rejects is a config error naming it, never its value."""
+    if "KAFKA_PROPERTIES_FILE" in kafka_env:
+        client_config = tmp_path / "client.conf"
+        client_config.write_text(kafka_env["KAFKA_PROPERTIES_FILE"])
+        kafka_env = {"KAFKA_PROPERTIES_FILE": str(client_config)}
     monkeypatch.setattr(main_module.os, "environ", {**_startup_env(tmp_path), **kafka_env})
     monkeypatch.setattr(main_module, "serve", lambda *_args: 0)
 
@@ -559,10 +572,12 @@ def test_rejected_kafka_property_not_named_in_the_message_gets_a_generic_detail(
     def rejecting_admin(_properties: dict[str, str]) -> Any:
         raise KafkaException(KafkaError(KafkaError._INVALID_ARG, "echoed secret-value"))
 
-    monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: object())
+    consumer = _FakeConsumer()
+    monkeypatch.setattr(main_module.offsets_stream, "create_consumer", lambda _p: consumer)
     monkeypatch.setattr(main_module, "AdminClient", rejecting_admin)
 
     assert main_module.main() == 2
+    assert consumer.closed
 
     captured = capsys.readouterr()
     errors = [json.loads(line) for line in captured.out.splitlines() if '"ERROR"' in line]
