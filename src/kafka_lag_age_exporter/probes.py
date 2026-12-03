@@ -136,6 +136,10 @@ class _BareErrorHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def route_path(self) -> str:
+        """The request path with any query string cut off, otherwise byte-for-byte as sent."""
+        return self.path.partition("?")[0]
+
 
 class _ProbeHTTPServer(_ListenerHTTPServer):
     """The shared listener base on a plain socket serving `/healthz` and `/readyz`, capped at
@@ -169,9 +173,10 @@ class _ProbeHandler(_BareErrorHandler):
     def do_GET(self) -> None:
         server = cast(_ProbeHTTPServer, self.server)
         self.close_connection = True
-        if self.path == "/healthz":
+        path = self.route_path()
+        if path == "/healthz":
             self._respond(server.healthz())
-        elif self.path == "/readyz":
+        elif path == "/readyz":
             self._respond(server.readyz())
         else:
             # Bodies are only "ok"/"not ready", never error text: an unmatched path gets a

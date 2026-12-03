@@ -236,6 +236,39 @@ def _raw_tls_exchange(port: int, context: ssl.SSLContext, request: bytes) -> tup
     return head, body
 
 
+@pytest.mark.parametrize("path", ["/metrics?x=1", "/metrics?x=1#frag", "/metrics?"])
+def test_query_is_ignored_when_matching(tls: Tls, path: str) -> None:
+    server = _start_server(tls)
+    try:
+        context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        plain_head, _ = _raw_tls_exchange(server.port, context, b"GET /metrics HTTP/1.0\r\n\r\n")
+        request = f"GET {path} HTTP/1.0\r\n\r\n".encode()
+        head, body = _raw_tls_exchange(server.port, context, request)
+        status_line, *headers = head.split(b"\r\n")
+        assert int(status_line.split(b" ")[1]) == HTTPStatus.OK
+        assert _content_type(headers) == _content_type(plain_head.split(b"\r\n"))
+        assert _content_type(headers).startswith(b"Content-Type: text/plain")
+        assert b"probe_total" in body
+    finally:
+        server.stop()
+
+
+def _content_type(headers: list[bytes]) -> bytes:
+    return next(h for h in headers if h.startswith(b"Content-Type:"))
+
+
+@pytest.mark.parametrize(
+    "path", ["/other?x=1", "/metricss?x=1", "/metrics/", "/METRICS", "/metrics#frag"]
+)
+def test_other_paths_stay_bare_not_found_with_or_without_a_query(tls: Tls, path: str) -> None:
+    server = _start_server(tls)
+    try:
+        context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        assert scrape(server.port, context, path=path) == (HTTPStatus.NOT_FOUND, b"")
+    finally:
+        server.stop()
+
+
 @pytest.mark.parametrize(
     ("request_bytes", "status"),
     [

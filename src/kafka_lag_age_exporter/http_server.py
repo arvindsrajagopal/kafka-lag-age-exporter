@@ -114,7 +114,7 @@ class _MetricsHandler(_BareErrorHandler):
     def do_GET(self) -> None:
         server = cast(_MetricsHTTPServer, self.server)
         self.close_connection = True
-        if self.path != "/metrics":
+        if self.route_path() != "/metrics":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         body = generate_latest(server.registry)

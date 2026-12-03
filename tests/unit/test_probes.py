@@ -161,6 +161,40 @@ def test_unknown_path_is_not_found() -> None:
         server.stop()
 
 
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "not-ready"])
+@pytest.mark.parametrize("path", ["/healthz", "/readyz"])
+@pytest.mark.parametrize("suffix", ["?x=1", "?x=1#frag", "?"])
+def test_query_is_ignored_when_matching(path: str, suffix: str, ready: bool) -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: ready, readyz=lambda: ready)
+    server.start()
+    try:
+        assert _get(server.port, path + suffix) == _get(server.port, path)
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/unknown?x=1",
+        "/healthzz?x=1",
+        "/readyz/?x=1",
+        "/healthz/",
+        "/HEALTHZ",
+        "/%68ealthz",
+        "/healthz#frag",
+        "/readyz#frag",
+    ],
+)
+def test_other_paths_stay_bare_not_found_with_or_without_a_query(path: str) -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
+    server.start()
+    try:
+        assert _get(server.port, path) == (404, b"")
+    finally:
+        server.stop()
+
+
 def _raw_exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
     """Send raw request bytes; return the response head and body once the server closes."""
     with socket.create_connection(("127.0.0.1", port), timeout=5.0) as conn:
