@@ -396,6 +396,18 @@ def _check_no_forced_property_overrides(properties: Mapping[str, str]) -> None:
             raise ConfigError(f"{key} is a forced property and may not be configured")
 
 
+_TLS_VERIFICATION_OFF_VALUES: dict[str, frozenset[str]] = {
+    "enable.ssl.certificate.verification": frozenset({"false", "f", "0"}),
+    "ssl.endpoint.identification.algorithm": frozenset({"none"}),
+}
+
+
+def _check_tls_verification_kept(properties: Mapping[str, str]) -> None:
+    for key, off_values in _TLS_VERIFICATION_OFF_VALUES.items():
+        if properties.get(key, "").strip().lower() in off_values:
+            raise ConfigError(f"{key} may not disable TLS verification")
+
+
 def build_kafka_client_properties(
     env: Mapping[str, str], monitoring_group_id: str
 ) -> tuple[dict[str, str], dict[str, str]]:
@@ -405,6 +417,7 @@ def build_kafka_client_properties(
         raise ConfigError("bootstrap.servers is required (set KAFKA_BOOTSTRAP_SERVERS)")
     _validate_kafka_auth(base)
     _check_no_forced_property_overrides(base)
+    _check_tls_verification_kept(base)
 
     client_id = base.get("client.id", _DEFAULT_KAFKA_CLIENT_ID)
     base_without_client_id = {k: v for k, v in base.items() if k != "client.id"}

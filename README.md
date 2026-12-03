@@ -255,6 +255,7 @@ a `key=value` file (variables win). `client.id` defaults to `kafka-lag-age-expor
 `isolation.level`, `auto.offset.reset`, `enable.partition.eof`. Any property whose name contains
 `password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is redacted
 from every log and error.
+Properties that turn off TLS certificate or hostname verification are rejected at startup (exit 2).
 
 ## Prometheus and probes
 ```yaml
