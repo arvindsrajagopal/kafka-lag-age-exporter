@@ -84,7 +84,7 @@ sequenceDiagram
   instead of up to 15 minutes, so both Kafka steps recover within about two cycles of a leader move.
 
 ## 3. Start-up, readiness and health
-1. Invalid configuration: one JSON error line naming the setting, exit code 2.
+1. Invalid configuration: one JSON error line naming the setting or Kafka property, exit code 2.
 2. The listeners start; `/readyz` answers `not ready`.
 3. Every `__consumer_offsets` partition is assigned from the beginning (if Kafka is unreachable,
    this is retried every interval; the process never exits for it) and replayed. Cycles run but

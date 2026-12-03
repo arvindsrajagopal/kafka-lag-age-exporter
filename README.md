@@ -21,7 +21,7 @@ deploy](#before-you-deploy) · [Try it locally](#1-try-it-locally) · [Docker](#
 [Kubernetes](#3-kubernetes) · [Linux systemd](#4-linux-with-systemd) · [macOS](#5-macos-direct-install) ·
 [Development](#6-development) · [Configuration](#configuration) · [Prometheus and probes](#prometheus-and-probes) ·
 [Metrics](#metrics) · [Scaling](#scaling-and-tuning) · [Troubleshooting](#troubleshooting) ·
-[Limitations](#known-limitations) · [Upgrading](#upgrading-from-100-names-only)
+[Limitations](#known-limitations) · [Upgrading](#upgrading-from-100)
 
 ## Support and affiliation
 An independent, personal open-source project: not affiliated with, endorsed by, or supported by
@@ -219,7 +219,7 @@ Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make
 
 ## Configuration
 Environment variables; times in seconds unless named otherwise. An invalid value stops the
-exporter at start-up with one JSON error line naming the setting, exit code 2.
+exporter at start-up with one JSON error line naming the setting or Kafka property, exit code 2.
 
 | Setting | Default | Rule |
 |---|---|---|
@@ -271,8 +271,10 @@ scrape_configs:
 ```
 
 `/metrics` needs TLS 1.2 or later and a client certificate signed by `METRICS_CLIENT_CA_FILE`;
-verification cannot be turned off. Probes are plain HTTP on `PROBE_HOST:PROBE_PORT`, bodies
-only `ok` / `not ready`:
+verification cannot be turned off. Each listener allows 16 concurrent connections; a metrics TLS
+handshake over 10 s and a probe connection idle for 5 s are closed; query strings are ignored when
+matching paths; errors (404, malformed or unsupported requests) are a bare status line with no
+body. Probes are plain HTTP on `PROBE_HOST:PROBE_PORT`, bodies only `ok` / `not ready`:
 
 | Probe | `ok` when |
 |---|---|
@@ -350,7 +352,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 
 | Symptom | Look at |
 |---|---|
-| Exit code 2 at start | The JSON error line names the setting |
+| Exit code 2 at start | The JSON error line names the setting or Kafka property |
 | Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
 | `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
 | `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers or an overloaded exporter |
@@ -369,6 +371,8 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
   `read_committed` consumers back, so lag age keeps growing meanwhile; an idle partition whose
   group stays just below the high watermark (e.g. at a final marker) reads like a stopped group.
 - Partitions a group never committed for are not monitored.
+- Share groups (KIP-932) are not monitored: they acknowledge records individually and keep no
+  committed offsets, so there is nothing to age.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
 - No high availability: each restart replays `__consumer_offsets` and loses the watermark history.
@@ -378,13 +382,17 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`: shard.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
 
-## Upgrading from 1.0.0 (names only)
+## Upgrading from 1.0.0
 | 1.0.0 (Backlog Drain Exporter) | 2.0.0 (Kafka Lag Age Exporter) |
 |---|---|
 | Metrics `kafka_backlog_drain_*` | `kafka_lag_age_*`; series that repeated `lag_age_` drop it: `kafka_lag_age_seconds`, `_capped`, `_topic_seconds`, `_topic_capped`, `kafka_lag_age_exporter_max_history_seconds`. Update dashboards, alerts and recording rules |
 | Default `MONITORING_GROUP_ID` `backlog-drain-exporter-<CLUSTER_NAME>`, `client.id` `backlog-drain-exporter` | `kafka-lag-age-exporter-<CLUSTER_NAME>`, `kafka-lag-age-exporter`: grant `Describe` on the new group before upgrading, or set `MONITORING_GROUP_ID` (and `KAFKA_CLIENT_ID`, if quotas use it) to the old value |
 | Image, package, command, systemd unit and paths (`/opt/…`, `/etc/…`) `backlog-drain-exporter`; dashboard `backlog-drain.json`, uid `kafka-backlog-drain`, tag `backlog-drain` | `kafka-lag-age-exporter`; `lag-age.json`, uid `kafka-lag-age`, tag `lag-age` (re-import it; saved links change) |
 | Kubernetes resources and Secrets `backlog-drain-exporter*`, ServiceMonitor `serverName` `backlog-drain-exporter` | `kafka-lag-age-exporter*`: recreate the Secrets, and reissue the server certificate with DNS SAN `kafka-lag-age-exporter` ([deploy/k8s](deploy/k8s/README.md)), or scrapes fail TLS |
+| Looser setting checks | Rejected at start-up: non-finite numbers, ports outside 1–65535, metrics and probe listeners on the same address, reload interval below 1, request timeout not above 0, grace below 0, empty `MONITORING_GROUP_ID`, `LOG_LEVEL` not one of the five levels |
+| Kafka properties could turn off TLS verification | Values that turn off certificate or hostname verification (`KAFKA_ENABLE_SSL_CERTIFICATE_VERIFICATION=false`, `KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM=none`) are rejected |
+| Start-up errors | Configuration, Kafka-client and listener start-up errors exit with code 2 and one JSON line that names no value; the systemd unit no longer restarts on exit 2 |
+| No listener limits | 16 concurrent connections per listener, 10 s metrics TLS handshake, 5 s probe idle timeout, query strings ignored, bodiless error responses |
 
 ## License
 Copyright 2026 Arvind Rajagopal. Licensed under the Apache License, Version 2.0; see `LICENSE`.

@@ -16,8 +16,8 @@ Install:
 3. Populate `exporter.env` and the two cert directories; keep modes at 0640/0750 (secrets, never world-readable).
 4. Copy `kafka-lag-age-exporter.service` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now kafka-lag-age-exporter`.
 
-The unit sets `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true` and
-`NoNewPrivileges=true`, and makes `/opt/kafka-lag-age-exporter` and `/etc/kafka-lag-age-exporter`
-(everything in the table) read-only: the exporter writes nothing to disk, matching the container's
-read-only root filesystem. Renew certificates from another account (e.g. root); the exporter only reads them and reloads on change.
-Exit code 2 is a configuration error, so `RestartPreventExitStatus=2` stops restarts: `journalctl -u kafka-lag-age-exporter` shows the one JSON error line naming the setting.
+The unit sets `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true` and
+makes every path in the table read-only: the exporter writes nothing to disk, like the container's
+read-only root filesystem. Renew certificates as another user (e.g. root); the exporter only reads
+them and reloads on change. Exit code 2 is a start-up error, which `RestartPreventExitStatus=2` never
+restarts: `journalctl -u kafka-lag-age-exporter` shows its JSON line naming the setting or Kafka property.
