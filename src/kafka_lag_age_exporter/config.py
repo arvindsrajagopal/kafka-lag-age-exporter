@@ -108,6 +108,8 @@ def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
         value = default if raw is None else float(raw)
     except ValueError as exc:
         raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
+    if not math.isfinite(value):
+        raise ConfigError(f"{name} must be a finite number")
     _check_bounds(name, value)
     return value
 
