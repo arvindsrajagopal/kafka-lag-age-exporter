@@ -73,7 +73,7 @@ def _parse_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
         return True
     if lowered == "false":
         return False
-    raise ConfigError(f"{name} must be 'true' or 'false', got {raw!r}")
+    raise ConfigError(f"{name} must be 'true' or 'false'")
 
 
 # Fixed bounds, checked as soon as a setting is parsed. Bounds that depend on other settings
@@ -94,9 +94,12 @@ _MINIMUMS: dict[str, tuple[str, float]] = {
 }
 
 
-def _check_range(name: str, value: float, low: float, high: float) -> None:
+def _check_range(
+    name: str, value: float, low: float, high: float, limits: str | None = None
+) -> None:
+    """`limits` describes the bounds when they come from other settings."""
     if not (low <= value <= high):
-        raise ConfigError(f"{name} must be between {low} and {high}, got {value}")
+        raise ConfigError(f"{name} must be between {limits or f'{low} and {high}'}")
 
 
 def _check_bounds(name: str, value: float) -> None:
@@ -105,7 +108,7 @@ def _check_bounds(name: str, value: float) -> None:
     if name in _MINIMUMS:
         op, low = _MINIMUMS[name]
         if not (value > low if op == ">" else value >= low):
-            raise ConfigError(f"{name} must be {op} {low}, got {value}")
+            raise ConfigError(f"{name} must be {op} {low}")
 
 
 def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
@@ -113,7 +116,7 @@ def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
     try:
         value = default if raw is None else float(raw)
     except ValueError as exc:
-        raise ConfigError(f"{name} must be a number, got {raw!r}") from exc
+        raise ConfigError(f"{name} must be a number") from exc
     if not math.isfinite(value):
         raise ConfigError(f"{name} must be a finite number")
     _check_bounds(name, value)
@@ -125,7 +128,7 @@ def _parse_int(env: Mapping[str, str], name: str, default: int) -> int:
     try:
         value = default if raw is None else int(raw)
     except ValueError as exc:
-        raise ConfigError(f"{name} must be an integer, got {raw!r}") from exc
+        raise ConfigError(f"{name} must be an integer") from exc
     _check_bounds(name, value)
     return value
 
@@ -134,24 +137,24 @@ def _parse_regex_list(env: Mapping[str, str], name: str) -> tuple[re.Pattern[str
     """Comma-separated fully anchored regexes; matched with `re.fullmatch` by callers."""
     raw = env.get(name, "")
     patterns = []
-    for part in (p.strip() for p in raw.split(",")):
+    for entry, part in enumerate((p.strip() for p in raw.split(",")), start=1):
         if not part:
             continue
         try:
             patterns.append(re.compile(part))
         except re.error as exc:
-            raise ConfigError(f"{name} contains an invalid regex {part!r}: {exc}") from exc
+            raise ConfigError(f"{name} entry {entry} is not a valid regex") from exc
     return tuple(patterns)
 
 
 def _ensure_readable_file(path: str, label: str) -> None:
     file = Path(path)
     if not file.is_file():
-        raise ConfigError(f"{label} ({path!r}) does not exist or is not a file")
+        raise ConfigError(f"{label} does not exist or is not a file")
     try:
         file.open("rb").close()
     except OSError as exc:
-        raise ConfigError(f"{label} ({path!r}) is not readable: {exc}") from exc
+        raise ConfigError(f"{label} is not readable") from exc
 
 
 def _check_readable_file(env: Mapping[str, str], name: str) -> str:
@@ -172,17 +175,15 @@ def _load_timing(env: Mapping[str, str]) -> tuple[float, float, float, int]:
     request_timeout_ms = _parse_int(env, "WATERMARK_REQUEST_TIMEOUT_MS", 3000)
     if not request_timeout_ms < deadline * 1000:
         raise ConfigError(
-            f"WATERMARK_REQUEST_TIMEOUT_MS ({request_timeout_ms}) must be < "
-            f"WATERMARK_COLLECTION_DEADLINE_SECONDS ({deadline}) expressed in ms "
-            f"({deadline * 1000})"
+            "WATERMARK_REQUEST_TIMEOUT_MS must be < "
+            "WATERMARK_COLLECTION_DEADLINE_SECONDS expressed in ms"
         )
     budget = catchup_timeout + deadline + request_timeout_ms / 1000
     if not budget < interval:
         raise ConfigError(
-            "timeout budget exceeds COLLECTION_INTERVAL_SECONDS "
-            f"({interval}): OFFSETS_CATCHUP_TIMEOUT_SECONDS ({catchup_timeout}) + "
-            f"WATERMARK_COLLECTION_DEADLINE_SECONDS ({deadline}) + "
-            f"WATERMARK_REQUEST_TIMEOUT_MS/1000 ({request_timeout_ms / 1000}) = {budget}"
+            "timeout budget exceeds COLLECTION_INTERVAL_SECONDS: "
+            "OFFSETS_CATCHUP_TIMEOUT_SECONDS + WATERMARK_COLLECTION_DEADLINE_SECONDS + "
+            f"WATERMARK_REQUEST_TIMEOUT_MS/1000 = {budget}"
         )
     return interval, catchup_timeout, deadline, request_timeout_ms
 
@@ -194,7 +195,7 @@ def _load_pair_skew(env: Mapping[str, str], interval: float) -> tuple[float, boo
         return max_pair_skew, allow_override
     if not allow_override:
         raise ConfigError(
-            f"MAX_PAIR_SKEW_SECONDS ({max_pair_skew}) must be >= 2 x "
+            "MAX_PAIR_SKEW_SECONDS must be >= 2 x "
             f"COLLECTION_INTERVAL_SECONDS ({2 * interval}) unless "
             "ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true"
         )
@@ -213,9 +214,7 @@ def _load_failure_mode(env: Mapping[str, str]) -> tuple[bool, float]:
     fail_closed = _parse_bool(env, "FAIL_CLOSED", True)
     snapshot_grace = _parse_float(env, "SNAPSHOT_GRACE_SECONDS", 0)
     if not fail_closed and not snapshot_grace > 0:
-        raise ConfigError(
-            f"SNAPSHOT_GRACE_SECONDS must be > 0 when FAIL_CLOSED=false, got {snapshot_grace}"
-        )
+        raise ConfigError("SNAPSHOT_GRACE_SECONDS must be > 0 when FAIL_CLOSED=false")
     return fail_closed, snapshot_grace
 
 
@@ -235,15 +234,24 @@ def _load_lag_age_history(env: Mapping[str, str], interval: float) -> tuple[floa
     if not fine >= 4 * interval:
         raise ConfigError(
             "LAG_AGE_FINE_HISTORY_SECONDS must be >= 4 x COLLECTION_INTERVAL_SECONDS "
-            f"({4 * interval}), got {fine}"
+            f"({4 * interval})"
         )
     if fine > maximum:
-        raise ConfigError(
-            f"LAG_AGE_FINE_HISTORY_SECONDS ({fine}) must be <= LAG_AGE_MAX_HISTORY_SECONDS "
-            f"({maximum})"
-        )
-    _check_range("LAG_AGE_MAX_HISTORY_SECONDS", maximum, fine, _MAX_HISTORY_LIMIT_SECONDS)
-    _check_range("LAG_AGE_COARSE_STEP_SECONDS", step, interval, fine)
+        raise ConfigError("LAG_AGE_FINE_HISTORY_SECONDS must be <= LAG_AGE_MAX_HISTORY_SECONDS")
+    _check_range(
+        "LAG_AGE_MAX_HISTORY_SECONDS",
+        maximum,
+        fine,
+        _MAX_HISTORY_LIMIT_SECONDS,
+        f"LAG_AGE_FINE_HISTORY_SECONDS and {_MAX_HISTORY_LIMIT_SECONDS}",
+    )
+    _check_range(
+        "LAG_AGE_COARSE_STEP_SECONDS",
+        step,
+        interval,
+        fine,
+        "COLLECTION_INTERVAL_SECONDS and LAG_AGE_FINE_HISTORY_SECONDS",
+    )
     bound = lag_age_history_entry_bound(interval, fine, step, maximum)
     if bound > _MAX_HISTORY_ENTRIES:
         raise ConfigError(
@@ -334,7 +342,7 @@ def _parse_properties_file(path: str) -> dict[str, str]:
         if "=" not in stripped:
             # The line is never echoed: it may be a secret-bearing value.
             raise ConfigError(
-                f"{_KAFKA_PROPERTIES_FILE_ENV} ({path!r}) has a malformed line "
+                f"{_KAFKA_PROPERTIES_FILE_ENV} has a malformed line "
                 f"{line_number} (expected key=value)"
             )
         key, _, value = stripped.partition("=")
@@ -382,7 +390,7 @@ def _validate_kafka_auth(properties: Mapping[str, str]) -> None:
     if mechanism == "GSSAPI":
         raise ConfigError(f"{name}=GSSAPI is not supported")
     if protocol.upper().startswith("SASL") and not mechanism:
-        raise ConfigError(f"security.protocol={protocol!r} requires sasl.mechanism")
+        raise ConfigError("a SASL security.protocol requires sasl.mechanism")
     if mechanism in _SASL_USER_PASS_MECHANISMS:
         if not properties.get("sasl.username", "").strip():
             raise ConfigError(f"{name}={mechanism} requires sasl.username")

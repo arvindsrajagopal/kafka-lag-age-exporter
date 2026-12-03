@@ -1,4 +1,5 @@
-"""Unit tests for `config.py` numeric bounds: finite values and fixed minimums."""
+"""Unit tests for `config.py` bounds: finite values, fixed minimums, and rejections that name
+the setting without echoing its value."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from kafka_lag_age_exporter.config import ConfigError, load_settings
+from kafka_lag_age_exporter.config import ConfigError, build_kafka_client_properties, load_settings
 
 _FLOAT_SETTINGS = (
     "COLLECTION_INTERVAL_SECONDS",
@@ -216,3 +217,79 @@ def test_rejected_log_level_is_not_echoed(base_env: dict[str, str]) -> None:
     with pytest.raises(ConfigError) as excinfo:
         load_settings(base_env)
     assert "secretish" not in str(excinfo.value).lower()
+
+
+_MARKER = "zz-marker-91"
+_BOOL_SETTINGS = ("ALLOW_PAIR_SKEW_BELOW_RECOMMENDED", "FAIL_CLOSED", "DIAGNOSTIC_METRICS_ENABLED")
+_REGEX_SETTINGS = ("GROUP_ALLOWLIST", "GROUP_DENYLIST", "TOPIC_ALLOWLIST", "TOPIC_DENYLIST")
+_REJECTED_VALUES = [
+    *((name, _MARKER) for name in (*_FLOAT_SETTINGS, *_INT_SETTINGS, *_BOOL_SETTINGS)),
+    ("LOG_LEVEL", _MARKER),
+    *((name, f"(?P<{_MARKER}>a)") for name in _REGEX_SETTINGS),
+    ("COLLECTION_INTERVAL_SECONDS", "98765"),
+    ("OFFSETS_CATCHUP_TIMEOUT_SECONDS", "98765"),
+    ("WATERMARK_COLLECTION_DEADLINE_SECONDS", "98765"),
+    ("WATERMARK_COLLECTION_DEADLINE_SECONDS", "-4321"),
+    ("WATERMARK_REQUEST_TIMEOUT_MS", "98765"),
+    ("WATERMARK_REQUEST_TIMEOUT_MS", "-4321"),
+    ("MAX_PAIR_SKEW_SECONDS", "4.321"),
+    ("SNAPSHOT_GRACE_SECONDS", "-4321"),
+    ("LAG_AGE_FINE_HISTORY_SECONDS", "43.21"),
+    ("LAG_AGE_FINE_HISTORY_SECONDS", "98765"),
+    ("LAG_AGE_COARSE_STEP_SECONDS", "98765"),
+    ("LAG_AGE_COARSE_STEP_SECONDS", "4.321"),
+    ("LAG_AGE_MAX_HISTORY_SECONDS", "98765432"),
+    ("LAG_AGE_MAX_HISTORY_SECONDS", "1234.5"),
+    ("WATERMARK_BATCH_SIZE", "98765"),
+    ("MAX_WATERMARK_BATCHES_IN_FLIGHT", "98765"),
+    ("MAX_GROUP_PARTITIONS", "-4321"),
+    ("STATE_GC_CYCLES", "-4321"),
+    ("METRICS_TLS_RELOAD_INTERVAL_SECONDS", "-4321"),
+    ("METRICS_PORT", "98765"),
+    ("PROBE_PORT", "98765"),
+]
+
+
+@pytest.mark.parametrize(("name", "value"), _REJECTED_VALUES)
+def test_rejected_value_is_not_echoed(base_env: dict[str, str], name: str, value: str) -> None:
+    base_env[name] = value
+    with pytest.raises(ConfigError) as excinfo:
+        load_settings(base_env)
+    message = str(excinfo.value)
+    assert name in message
+    assert (_MARKER if _MARKER in value else value) not in message
+
+
+@pytest.mark.parametrize(
+    "name", ["METRICS_TLS_CERT_FILE", "METRICS_TLS_KEY_FILE", "METRICS_CLIENT_CA_FILE"]
+)
+def test_missing_file_path_is_not_echoed(
+    base_env: dict[str, str], tmp_path: Path, name: str
+) -> None:
+    base_env[name] = str(tmp_path / f"{_MARKER}.pem")
+    with pytest.raises(ConfigError) as excinfo:
+        load_settings(base_env)
+    message = str(excinfo.value)
+    assert name in message
+    assert _MARKER not in message
+
+
+def test_properties_file_path_is_not_echoed(tmp_path: Path) -> None:
+    malformed_file = tmp_path / f"{_MARKER}-malformed.cfg"
+    malformed_file.write_text("no-separator\n")
+    for path in (tmp_path / f"{_MARKER}.cfg", malformed_file):
+        env = {"KAFKA_PROPERTIES_FILE": str(path), "KAFKA_BOOTSTRAP_SERVERS": "b:9092"}
+        with pytest.raises(ConfigError) as excinfo:
+            build_kafka_client_properties(env, "g")
+        message = str(excinfo.value)
+        assert "KAFKA_PROPERTIES_FILE" in message
+        assert _MARKER not in message
+
+
+def test_security_protocol_value_is_not_echoed() -> None:
+    env = {"KAFKA_BOOTSTRAP_SERVERS": "b:9092", "KAFKA_SECURITY_PROTOCOL": f"SASL_{_MARKER}"}
+    with pytest.raises(ConfigError) as excinfo:
+        build_kafka_client_properties(env, "g")
+    message = str(excinfo.value)
+    assert "security.protocol" in message
+    assert _MARKER not in message
