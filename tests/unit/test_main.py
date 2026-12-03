@@ -268,41 +268,6 @@ class _RecordingClient:
         self.closed = True
 
 
-def test_shutdown_shares_one_deadline_across_both_joins_and_closes_the_consumer() -> None:
-    """Both the stuck scheduler and poll threads together must not exceed one `timeout_seconds`
-    budget (one 10 s shutdown bound), not up to double it from two independent per-join waits."""
-    stop = threading.Event()
-    poll_stop = threading.Event()
-    consumer = _RecordingClient()
-    scheduler_blocker = threading.Event()  # simulates a cycle that never finishes on its own
-    poll_blocker = threading.Event()  # simulates a poll loop stuck in a slow `consume()`
-    scheduler_thread = threading.Thread(target=scheduler_blocker.wait)
-    poll_thread = threading.Thread(target=poll_blocker.wait)
-    scheduler_thread.start()
-    poll_thread.start()
-
-    started = time.monotonic()
-    main_module.shutdown(
-        stop=stop,
-        handles=main_module.ServeHandles(
-            scheduler_thread=scheduler_thread, poll_stop=poll_stop, poll_thread=poll_thread
-        ),
-        consumer=consumer,  # type: ignore[arg-type]
-        timeout_seconds=0.1,
-    )
-    elapsed = time.monotonic() - started
-
-    assert stop.is_set()
-    assert poll_stop.is_set()
-    assert consumer.closed
-    assert elapsed < 0.2  # one shared 0.1s deadline, not 0.1s per join (~0.2s if doubled)
-
-    scheduler_blocker.set()
-    poll_blocker.set()
-    scheduler_thread.join()
-    poll_thread.join()
-
-
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))

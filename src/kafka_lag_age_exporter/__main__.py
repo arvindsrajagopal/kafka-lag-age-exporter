@@ -38,6 +38,7 @@ from .watermarks import WatermarkCollectorState, classify_watermark_error
 logger = logging.getLogger(__name__)
 
 _SHUTDOWN_TIMEOUT_SECONDS = 10.0  # Finish or abandon the current cycle within this bound.
+_POLL_SHUTDOWN_RESERVE_SECONDS = 2.0  # Part of that bound kept for the poll thread to stop.
 _BOOTSTRAP_PROGRESS_LOG_INTERVAL_SECONDS = 30.0  # bootstrap replay progress
 _DEGRADED_REPEAT_SECONDS = 60.0  # A persisting degradation is re-logged at most this often
 _CONFIG_ERROR_EXIT_CODE = 2  # the usual exit code for a usage or configuration error
@@ -298,12 +299,13 @@ def shutdown(
     handles: ServeHandles,
     consumer: Consumer,
     timeout_seconds: float = _SHUTDOWN_TIMEOUT_SECONDS,
+    poll_reserve_seconds: float = _POLL_SHUTDOWN_RESERVE_SECONDS,
 ) -> None:
     """Stop new cycles, finish or abandon the current one, close the consumer, then the
-    listeners; both joins share one `timeout_seconds` deadline, not one each."""
+    listeners; the cycle gets `timeout_seconds - poll_reserve_seconds`, the poll thread the rest."""
     stop.set()
     deadline = time.monotonic() + timeout_seconds
-    handles.scheduler_thread.join(timeout=max(0.0, deadline - time.monotonic()))
+    handles.scheduler_thread.join(timeout=max(0.0, timeout_seconds - poll_reserve_seconds))
     handles.poll_stop.set()
     handles.poll_thread.join(timeout=max(0.0, deadline - time.monotonic()))
     consumer.close()
