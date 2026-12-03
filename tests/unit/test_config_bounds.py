@@ -1,4 +1,4 @@
-"""Unit tests for `config.py` rejecting non-finite numeric settings."""
+"""Unit tests for `config.py` numeric bounds: finite values and fixed minimums."""
 
 from __future__ import annotations
 
@@ -68,4 +68,49 @@ def test_non_finite_check_ignores_case(base_env: dict[str, str], value: str) -> 
 def test_int_setting_rejects_non_finite(base_env: dict[str, str], name: str, value: str) -> None:
     base_env[name] = value
     with pytest.raises(ConfigError, match=name):
+        load_settings(base_env)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("METRICS_TLS_RELOAD_INTERVAL_SECONDS", "0.99"),
+        ("METRICS_TLS_RELOAD_INTERVAL_SECONDS", "0"),
+        ("WATERMARK_REQUEST_TIMEOUT_MS", "0"),
+        ("WATERMARK_REQUEST_TIMEOUT_MS", "-1"),
+        ("SNAPSHOT_GRACE_SECONDS", "-0.1"),
+    ],
+)
+def test_setting_below_minimum_is_rejected(base_env: dict[str, str], name: str, value: str) -> None:
+    base_env[name] = value
+    with pytest.raises(ConfigError, match=f"{name} must be"):
+        load_settings(base_env)
+
+
+@pytest.mark.parametrize("value", ["1", "2"])
+def test_reload_interval_at_or_above_minimum_is_accepted(
+    base_env: dict[str, str], value: str
+) -> None:
+    base_env["METRICS_TLS_RELOAD_INTERVAL_SECONDS"] = value
+    assert load_settings(base_env).metrics_tls_reload_interval_seconds == float(value)
+
+
+def test_request_timeout_of_one_ms_is_accepted(base_env: dict[str, str]) -> None:
+    base_env["WATERMARK_REQUEST_TIMEOUT_MS"] = "1"
+    assert load_settings(base_env).watermark_request_timeout_ms == 1
+
+
+@pytest.mark.parametrize(("value", "fail_closed"), [("0", None), ("2.5", None), ("2.5", "false")])
+def test_snapshot_grace_at_or_above_zero_is_accepted(
+    base_env: dict[str, str], value: str, fail_closed: str | None
+) -> None:
+    base_env["SNAPSHOT_GRACE_SECONDS"] = value
+    if fail_closed is not None:
+        base_env["FAIL_CLOSED"] = fail_closed
+    assert load_settings(base_env).snapshot_grace_seconds == float(value)
+
+
+def test_infinite_reload_interval_is_rejected(base_env: dict[str, str]) -> None:
+    base_env["METRICS_TLS_RELOAD_INTERVAL_SECONDS"] = "inf"
+    with pytest.raises(ConfigError, match="METRICS_TLS_RELOAD_INTERVAL_SECONDS"):
         load_settings(base_env)

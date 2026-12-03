@@ -227,16 +227,16 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `MONITORING_GROUP_ID` | `kafka-lag-age-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
 | `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default |
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
-| `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
+| `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | ≥ 1. Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
 | `PROBE_HOST` / `PROBE_PORT` | required / `8080` | |
 | `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below). Changed: tune the dashboard ([deploy/grafana](deploy/grafana/README.md)) |
 | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` | `3` | 1 – interval / 3 |
 | `WATERMARK_COLLECTION_DEADLINE_SECONDS` | interval / 2 | catch-up + deadline + request timeout < interval |
-| `WATERMARK_REQUEST_TIMEOUT_MS` | `3000` | Below the deadline |
+| `WATERMARK_REQUEST_TIMEOUT_MS` | `3000` | Above 0 and below the deadline |
 | `WATERMARK_BATCH_SIZE` | `5000` | 100 – 50000 topic-partitions per request |
 | `MAX_WATERMARK_BATCHES_IN_FLIGHT` | `8` | 1 – 32 |
 | `MAX_PAIR_SKEW_SECONDS` | max(30, 2 × interval) | ≥ 2 × interval unless `ALLOW_PAIR_SKEW_BELOW_RECOMMENDED=true` |
-| `FAIL_CLOSED` / `SNAPSHOT_GRACE_SECONDS` | `true` / `0` | `FAIL_CLOSED=false` requires a grace above 0 |
+| `FAIL_CLOSED` / `SNAPSHOT_GRACE_SECONDS` | `true` / `0` | Grace ≥ 0; `FAIL_CLOSED=false` requires a grace above 0 |
 | `LAG_AGE_FINE_HISTORY_SECONDS` | `3600` | Watermark history kept at every cycle; ≥ 4 × interval and ≤ max history |
 | `LAG_AGE_COARSE_STEP_SECONDS` | `900` | Spacing of older history, interval – fine history; lag ages older than the fine history read up to one step high |
 | `LAG_AGE_MAX_HISTORY_SECONDS` | `43200` (12 h) | Fine history – 7 days; older lag ages read "at least" this. The three together may keep at most 2000 entries per topic-partition |
@@ -244,6 +244,8 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 | `STATE_GC_CYCLES` / `LOG_LEVEL` | `20` / `INFO` | `STATE_GC_CYCLES` ≥ 2 |
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
 | `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, ages) |
+
+Numeric settings must be finite; `nan` and `inf` are rejected.
 
 **Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
 (`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name

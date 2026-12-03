@@ -85,6 +85,9 @@ _RANGES: dict[str, tuple[float, float]] = {
 _MINIMUMS: dict[str, tuple[str, float]] = {
     "MAX_GROUP_PARTITIONS": (">", 0),
     "STATE_GC_CYCLES": (">=", 2),
+    "METRICS_TLS_RELOAD_INTERVAL_SECONDS": (">=", 1),
+    "WATERMARK_REQUEST_TIMEOUT_MS": (">", 0),
+    "SNAPSHOT_GRACE_SECONDS": (">=", 0),
 }
 
 
