@@ -215,8 +215,48 @@ def test_unknown_path_is_not_found(tls: Tls) -> None:
     server = _start_server(tls)
     try:
         context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
-        status, _ = scrape(server.port, context, path="/other")
+        status, body = scrape(server.port, context, path="/other")
         assert status == HTTPStatus.NOT_FOUND
+        assert body == b""
+    finally:
+        server.stop()
+
+
+def _raw_tls_exchange(port: int, context: ssl.SSLContext, request: bytes) -> tuple[bytes, bytes]:
+    """Send raw request bytes over mTLS; return the response head and body once it closes."""
+    with (
+        socket.create_connection(("127.0.0.1", port), timeout=5.0) as raw,
+        context.wrap_socket(raw, server_hostname="localhost") as tls_sock,
+    ):
+        tls_sock.sendall(request)
+        data = b""
+        while chunk := tls_sock.recv(4096):
+            data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    return head, body
+
+
+@pytest.mark.parametrize(
+    ("request_bytes", "status"),
+    [
+        (b"POST /metrics HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n", 501),
+        (b"garbage\r\n\r\n", 400),
+        (b"GET /metrics HTTP/9.9\r\n\r\n", 505),
+    ],
+    ids=["post", "garbage", "http-9.9"],
+)
+def test_malformed_or_unsupported_request_gets_a_bare_status(
+    tls: Tls, request_bytes: bytes, status: int
+) -> None:
+    server = _start_server(tls)
+    try:
+        context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        head, body = _raw_tls_exchange(server.port, context, request_bytes)
+        status_line, *headers = head.split(b"\r\n")
+        assert int(status_line.split(b" ")[1]) == status
+        assert b"Content-Length: 0" in headers
+        assert body == b""
+        assert b"garbage" not in head and b"POST" not in head
     finally:
         server.stop()
 

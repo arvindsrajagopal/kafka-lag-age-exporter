@@ -10,12 +10,11 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler
 from typing import Any, cast
 
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 
-from kafka_lag_age_exporter.probes import _ListenerHTTPServer, _Request
+from kafka_lag_age_exporter.probes import _BareErrorHandler, _ListenerHTTPServer, _Request
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +95,7 @@ class _MetricsHTTPServer(_ListenerHTTPServer):
         logger.debug("metrics connection handshake or request failed", exc_info=True)
 
 
-class _MetricsHandler(BaseHTTPRequestHandler):
+class _MetricsHandler(_BareErrorHandler):
     """Wraps the raw socket with TLS inside this handler thread, so a slow handshake never
     blocks the listener, then serves `/metrics` from the server's `CollectorRegistry`."""
 

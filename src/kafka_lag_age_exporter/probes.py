@@ -91,8 +91,8 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
     def server_bind(self) -> None:
         # `HTTPServer.server_bind()` does `socket.getfqdn(host)`, a reverse-DNS lookup that can
         # block for tens of seconds when reverse DNS is unavailable; skip it, keeping the literal
-        # bind host as the label (`server_name` is only used for default error-page text, which
-        # doesn't need it to be a resolved name).
+        # bind host as the label (`server_name` only feeds the stdlib's default error page, which
+        # these handlers never send).
         socketserver.TCPServer.server_bind(self)
         host, port = self.server_address[:2]
         self.server_name = cast(str, host)
@@ -125,6 +125,18 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
             slots.release()
 
 
+class _BareErrorHandler(BaseHTTPRequestHandler):
+    """Shared handler base: every error, ours or the stdlib's, is a bare status line."""
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        # The stdlib's reason phrase can echo client input and its HTML body explains the error;
+        # send neither. `Connection: close` keeps the stdlib's close-after-error semantics.
+        self.send_response(code)
+        self.send_header("Connection", "close")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
 class _ProbeHTTPServer(_ListenerHTTPServer):
     """The shared listener base on a plain socket serving `/healthz` and `/readyz`, capped at
     `max_concurrent_connections`, closing a connection idle for `idle_timeout_seconds`."""
@@ -143,7 +155,7 @@ class _ProbeHTTPServer(_ListenerHTTPServer):
         self.idle_timeout_seconds = idle_timeout_seconds
 
 
-class _ProbeHandler(BaseHTTPRequestHandler):
+class _ProbeHandler(_BareErrorHandler):
     """Serves minimal `ok`/`not ready` bodies only: no Kafka details, state, or error text."""
 
     def setup(self) -> None:
@@ -162,8 +174,8 @@ class _ProbeHandler(BaseHTTPRequestHandler):
         elif self.path == "/readyz":
             self._respond(server.readyz())
         else:
-            # Bodies are only "ok"/"not ready", never error text — an unmatched path gets a
-            # bare status line, not `send_error`'s default explanatory HTML body.
+            # Bodies are only "ok"/"not ready", never error text: an unmatched path gets a
+            # bare status line with no body.
             self.send_response(HTTPStatus.NOT_FOUND)
             self.send_header("Content-Length", "0")
             self.end_headers()

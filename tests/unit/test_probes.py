@@ -9,6 +9,8 @@ import socket
 import time
 from dataclasses import dataclass
 
+import pytest
+
 from kafka_lag_age_exporter.probes import (
     Heartbeat,
     MonitoredThread,
@@ -155,6 +157,42 @@ def test_unknown_path_is_not_found() -> None:
         status, body = _get(server.port, "/other")
         assert status == 404
         assert body == b""
+    finally:
+        server.stop()
+
+
+def _raw_exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
+    """Send raw request bytes; return the response head and body once the server closes."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as conn:
+        conn.sendall(request)
+        data = b""
+        while chunk := conn.recv(4096):
+            data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    return head, body
+
+
+@pytest.mark.parametrize(
+    ("request_bytes", "status"),
+    [
+        (b"POST /healthz HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n", 501),
+        (b"garbage\r\n\r\n", 400),
+        (b"GET /healthz HTTP/9.9\r\n\r\n", 505),
+    ],
+    ids=["post", "garbage", "http-9.9"],
+)
+def test_malformed_or_unsupported_request_gets_a_bare_status(
+    request_bytes: bytes, status: int
+) -> None:
+    server = ProbeServer(("127.0.0.1", 0), healthz=lambda: True, readyz=lambda: True)
+    server.start()
+    try:
+        head, body = _raw_exchange(server.port, request_bytes)
+        status_line, *headers = head.split(b"\r\n")
+        assert int(status_line.split(b" ")[1]) == status
+        assert b"Content-Length: 0" in headers
+        assert body == b""
+        assert b"garbage" not in head and b"POST" not in head
     finally:
         server.stop()
 
