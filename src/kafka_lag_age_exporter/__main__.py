@@ -51,7 +51,8 @@ _ERROR_HINTS = {  # actionable, secret-free text per error class
     "watermark": "high watermark queries failed or hit WATERMARK_COLLECTION_DEADLINE_SECONDS; "
     "affected keys are unavailable this cycle",
     "calculation": "pair skew above MAX_PAIR_SKEW_SECONDS; affected keys are stale this cycle",
-    "metrics_endpoint": "/metrics TLS handshake or certificate reload failed",
+    "metrics_endpoint": "metrics TLS certificate reload failed; the previously loaded "
+    "certificate stays in use",
 }
 
 

@@ -156,6 +156,13 @@ def test_errors_in_an_otherwise_successful_cycle_are_logged(
     assert record.new_errors == {"metrics_endpoint": 1}
 
 
+def test_metrics_endpoint_hint_names_only_the_counted_reload_failure() -> None:
+    """Only a failed certificate reload is counted; TLS handshake failures are not."""
+    assert main_module._ERROR_HINTS["metrics_endpoint"] == (
+        "metrics TLS certificate reload failed; the previously loaded certificate stays in use"
+    )
+
+
 def test_log_fields_carry_counts_and_fixed_hints_only(caplog: pytest.LogCaptureFixture) -> None:
     """No hosts, client IDs, group/topic names or secrets in the log line."""
     ctx, log = _ctx(), main_module.CollectionLog()
