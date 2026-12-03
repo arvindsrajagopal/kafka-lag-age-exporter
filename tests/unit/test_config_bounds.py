@@ -114,3 +114,53 @@ def test_infinite_reload_interval_is_rejected(base_env: dict[str, str]) -> None:
     base_env["METRICS_TLS_RELOAD_INTERVAL_SECONDS"] = "inf"
     with pytest.raises(ConfigError, match="METRICS_TLS_RELOAD_INTERVAL_SECONDS"):
         load_settings(base_env)
+
+
+@pytest.mark.parametrize("value", ["0", "65536", "-1"])
+@pytest.mark.parametrize("name", ["METRICS_PORT", "PROBE_PORT"])
+def test_port_outside_valid_range_is_rejected(
+    base_env: dict[str, str], name: str, value: str
+) -> None:
+    base_env[name] = value
+    with pytest.raises(ConfigError, match=f"{name} must be between 1 and 65535"):
+        load_settings(base_env)
+
+
+@pytest.mark.parametrize("value", ["1", "65535"])
+@pytest.mark.parametrize(
+    ("name", "field"), [("METRICS_PORT", "metrics_port"), ("PROBE_PORT", "probe_port")]
+)
+def test_port_at_range_edge_is_accepted(
+    base_env: dict[str, str], name: str, field: str, value: str
+) -> None:
+    base_env[name] = value
+    assert getattr(load_settings(base_env), field) == int(value)
+
+
+def test_default_ports_are_accepted(base_env: dict[str, str]) -> None:
+    settings = load_settings(base_env)
+    assert (settings.metrics_port, settings.probe_port) == (9443, 8080)
+
+
+def test_listeners_on_same_host_and_port_are_rejected(base_env: dict[str, str]) -> None:
+    base_env.update(PROBE_HOST="shared.internal", METRICS_HOST="shared.internal")
+    base_env.update(PROBE_PORT="9100", METRICS_PORT="9100")
+    with pytest.raises(ConfigError) as excinfo:
+        load_settings(base_env)
+    message = str(excinfo.value)
+    for name in ("METRICS_HOST", "METRICS_PORT", "PROBE_HOST", "PROBE_PORT"):
+        assert name in message
+    assert "shared.internal" not in message
+    assert "9100" not in message
+
+
+def test_listeners_on_same_port_different_hosts_are_accepted(base_env: dict[str, str]) -> None:
+    base_env.update(PROBE_PORT="9100", METRICS_PORT="9100")
+    settings = load_settings(base_env)
+    assert (settings.metrics_port, settings.probe_port) == (9100, 9100)
+
+
+def test_listeners_on_same_host_different_ports_are_accepted(base_env: dict[str, str]) -> None:
+    base_env.update(PROBE_HOST="shared.internal", METRICS_HOST="shared.internal")
+    settings = load_settings(base_env)
+    assert settings.metrics_host == settings.probe_host == "shared.internal"

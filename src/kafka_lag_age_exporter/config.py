@@ -81,6 +81,8 @@ _RANGES: dict[str, tuple[float, float]] = {
     "COLLECTION_INTERVAL_SECONDS": (5, 60),
     "WATERMARK_BATCH_SIZE": (100, 50000),
     "MAX_WATERMARK_BATCHES_IN_FLIGHT": (1, 32),
+    "METRICS_PORT": (1, 65535),
+    "PROBE_PORT": (1, 65535),
 }
 _MINIMUMS: dict[str, tuple[str, float]] = {
     "MAX_GROUP_PARTITIONS": (">", 0),
@@ -443,6 +445,11 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     metrics_tls_reload_interval = _parse_float(env, "METRICS_TLS_RELOAD_INTERVAL_SECONDS", 60)
     probe_host = _require(env, "PROBE_HOST")
     probe_port = _parse_int(env, "PROBE_PORT", 8080)
+    if (metrics_host, metrics_port) == (probe_host, probe_port):
+        raise ConfigError(
+            "METRICS_HOST and METRICS_PORT must not equal PROBE_HOST and PROBE_PORT: "
+            "the metrics and probe listeners need different addresses"
+        )
     log_level = env.get("LOG_LEVEL", "INFO").strip().upper()
 
     return Settings(

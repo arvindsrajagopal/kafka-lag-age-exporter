@@ -225,10 +225,10 @@ exporter at start-up with one JSON error line naming the setting, exit code 2.
 |---|---|---|
 | `CLUSTER_NAME` | required | Value of the `cluster` label |
 | `MONITORING_GROUP_ID` | `kafka-lag-age-exporter-<CLUSTER_NAME>` | Never committed; excluded from monitoring |
-| `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default |
+| `METRICS_HOST` / `METRICS_PORT` | required / `9443` | No wildcard default. Port 1–65535 |
 | `METRICS_TLS_CERT_FILE`, `METRICS_TLS_KEY_FILE`, `METRICS_CLIENT_CA_FILE` | required | Readable at start-up |
 | `METRICS_TLS_RELOAD_INTERVAL_SECONDS` | `60` | ≥ 1. Changed files are reloaded without a restart; a failed reload keeps the old ones and counts a `metrics_endpoint` error |
-| `PROBE_HOST` / `PROBE_PORT` | required / `8080` | |
+| `PROBE_HOST` / `PROBE_PORT` | required / `8080` | Port 1–65535; not the same host and port as the metrics listener |
 | `COLLECTION_INTERVAL_SECONDS` | `15` | 5 – 60; above 12 at the other defaults (budget rule below). Changed: tune the dashboard ([deploy/grafana](deploy/grafana/README.md)) |
 | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` | `3` | 1 – interval / 3 |
 | `WATERMARK_COLLECTION_DEADLINE_SECONDS` | interval / 2 | catch-up + deadline + request timeout < interval |
