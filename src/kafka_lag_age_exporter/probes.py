@@ -70,7 +70,7 @@ def healthz_ok(
 
 class _ListenerHTTPServer(ThreadingHTTPServer):
     """Shared base for both listeners: daemon handler threads, no reverse-DNS lookup at bind,
-    and an optional cap on concurrent connections (excess ones are closed at accept)."""
+    and a cap on concurrent connections (excess ones are closed at accept)."""
 
     daemon_threads = True
     allow_reuse_address = True
@@ -79,14 +79,10 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
         self,
         bind_address: tuple[str, int],
         handler: type[BaseHTTPRequestHandler],
-        max_concurrent_connections: int | None = None,
+        max_concurrent_connections: int,
     ) -> None:
         super().__init__(bind_address, handler)
-        self._connection_slots = (
-            None
-            if max_concurrent_connections is None
-            else threading.Semaphore(max_concurrent_connections)
-        )
+        self._connection_slots = threading.Semaphore(max_concurrent_connections)
 
     def server_bind(self) -> None:
         # `HTTPServer.server_bind()` does `socket.getfqdn(host)`, a reverse-DNS lookup that can
@@ -99,11 +95,8 @@ class _ListenerHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
     def process_request(self, request: _Request, client_address: Any) -> None:
-        """With a cap, refuse a connection when every slot is taken; without one, stdlib path."""
+        """Refuse a connection when every slot is taken; otherwise serve it on its own thread."""
         slots = self._connection_slots
-        if slots is None:
-            super().process_request(request, client_address)
-            return
         if not slots.acquire(blocking=False):
             self.shutdown_request(request)
             return

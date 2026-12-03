@@ -294,6 +294,51 @@ def test_malformed_or_unsupported_request_gets_a_bare_status(
         server.stop()
 
 
+def _closed_by_server(conn: socket.socket) -> bool:
+    try:
+        return conn.recv(1) == b""
+    except ConnectionResetError:
+        return True
+
+
+def test_connection_beyond_the_cap_is_closed_and_a_freed_slot_serves_a_scrape(tls: Tls) -> None:
+    limits = ServerLimits(handshake_timeout_seconds=30.0, max_concurrent_connections=4)
+    server = _start_server(tls, limits=limits)
+    held = [
+        socket.create_connection(("127.0.0.1", server.port))
+        for _ in range(limits.max_concurrent_connections)
+    ]
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as extra:
+            started = time.monotonic()
+            assert _closed_by_server(extra)
+            assert time.monotonic() - started < 2.0
+
+        held.pop().close()
+        context = client_context(tls.server_ca_cert, tls.client_cert, tls.client_key)
+        assert _scrape_until_ok(server.port, context, deadline_seconds=3.0) == HTTPStatus.OK
+    finally:
+        for conn in held:
+            conn.close()
+        server.stop()
+
+
+def test_client_that_never_sends_a_client_hello_is_closed_after_the_handshake_timeout(
+    tls: Tls,
+) -> None:
+    server = _start_server(
+        tls, limits=ServerLimits(handshake_timeout_seconds=0.3, max_concurrent_connections=4)
+    )
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=3.0) as silent:
+            started = time.monotonic()
+            assert _closed_by_server(silent)
+            elapsed = time.monotonic() - started
+            assert 0.2 < elapsed < 2.0
+    finally:
+        server.stop()
+
+
 def test_on_iteration_beats_from_the_serving_loop_regardless_of_reload_interval(tls: Tls) -> None:
     """The heartbeat follows the serving loop (~0.5 s polls), so a reload interval far above
     the heartbeat bound (here an hour) never lets it go stale."""
