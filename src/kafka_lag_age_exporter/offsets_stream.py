@@ -112,6 +112,9 @@ def _apply_message(msg: Message, ctx: PollContext) -> None:
             _apply_offset_commit(decoded_key, msg.value(), partition, ctx)
         elif isinstance(decoded_key, decoder.SkippedKey):
             ctx.state.record_skipped(decoded_key.reason)
+        else:
+            # A malformed key names no group-partition, so there is no key state to mark.
+            ctx.state.decoder_errors_total += 1
     next_offset = _require_int(msg.offset()) + 1
     ctx.applied_position[partition] = max(ctx.applied_position[partition], next_offset)
 

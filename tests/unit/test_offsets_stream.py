@@ -156,6 +156,43 @@ def test_apply_batch_counts_skipped_keys_by_reason_and_advances_position() -> No
     assert ctx.state.get("g", "t", 0) is None
 
 
+def _raw_key(group: bytes, topic: bytes, partition: int = 0) -> bytes:
+    def field(raw: bytes) -> bytes:
+        return len(raw).to_bytes(2, "big", signed=True) + raw
+
+    return (1).to_bytes(2, "big") + field(group) + field(topic) + partition.to_bytes(4, "big")
+
+
+@pytest.mark.parametrize(
+    "raw_key",
+    [
+        pytest.param(encode_key("g", "t", 0)[:-1], id="truncated"),
+        pytest.param(b"\x00", id="shorter-than-key-type"),
+        pytest.param(_raw_key(b"\xff\xfe", b"t"), id="group-not-utf8"),
+        pytest.param(_raw_key(b"g", b"\xc3\x28"), id="topic-not-utf8"),
+    ],
+)
+def test_apply_batch_counts_a_malformed_offset_commit_key_and_advances_position(
+    raw_key: bytes,
+) -> None:
+    """Dropped without creating state or marking any existing key, counted once."""
+    applied_position = {0: 0}
+    ctx = stream_context(applied_position)
+    messages = [
+        commit_message(partition=0, offset=0, group="g", topic="t"),
+        FakeMessage(partition=0, offset=4, key=raw_key, value=b"x"),
+    ]
+
+    offsets_stream.apply_batch(messages, ctx)
+
+    assert ctx.state.decoder_errors_total == 1
+    assert applied_position == {0: 5}
+    assert len(ctx.state) == 1
+    committed = ctx.state.get("g", "t", 0)
+    assert committed is not None
+    assert committed.decode_error is False
+
+
 def test_apply_batch_applies_group_and_topic_filters() -> None:
     applied_position = {0: 0}
     settings = stream_settings(
