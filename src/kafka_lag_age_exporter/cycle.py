@@ -77,9 +77,8 @@ class CycleState:
     collection_errors_total: Counter[str] = field(default_factory=Counter)
     bootstrap_complete: bool = False
     max_pair_skew_seconds: float = 0.0  # reset each cycle by `_evaluate_keys`
-    # Fixed at cycle completion over valid pairs, 0 when there are none
-    max_committed_offset_age_seconds: float = 0.0
-    max_watermark_age_seconds: float = 0.0
+    max_committed_offset_age_seconds: float = 0.0  # at cycle completion, valid pairs; 0 if none
+    max_watermark_age_seconds: float = 0.0  # likewise
     groups_monitored: int = 0  # from `run_cycle`'s own locked snapshot scan
     group_partitions_monitored: int = 0
     topic_partitions_monitored: int = 0
@@ -88,9 +87,8 @@ class CycleState:
     _errors_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record_error(self, error_class: str) -> None:
-        # `error_class="metrics_endpoint"` is recorded from the metrics-reload thread, a
-        # second writer alongside the scheduler thread's cycle errors; the lock only protects
-        # against a lost increment between them, not against `collect()`'s unsynchronized read.
+        # The metrics-reload thread also records here; the lock only prevents a lost increment
+        # between the two writers, not `collect()`'s unsynchronized read.
         with self._errors_lock:
             self.collection_errors_total[error_class] += 1
 
@@ -125,8 +123,7 @@ class _KeyView:
 
 @dataclass
 class _KeyEvaluations:
-    """Per-key evaluation results, the bookkeeping `_persist_and_aggregate` persists, and
-    age inputs."""
+    """Per-key results, the bookkeeping `_persist_and_aggregate` persists, and age inputs."""
 
     keys: dict[GroupTopicPartition, LagAgeResult] = field(default_factory=dict)
     truncated_flags: dict[GroupTopicPartition, bool] = field(default_factory=dict)
@@ -137,10 +134,9 @@ class _KeyEvaluations:
 
 
 def _note_group_auth_errors(ctx: CycleContext, total: int) -> bool:
-    """Whether `MONITORING_GROUP_ID` has ever hit a FindCoordinator auth failure (a missing
-    Describe ACL). librdkafka reports this once per occurrence, not on every retry, so
-    a genuinely new occurrence is counted here and the result stays `True` for every cycle from
-    then on: nothing re-triggers FindCoordinator for an assign()-only consumer to self-heal from."""
+    """Whether `MONITORING_GROUP_ID` ever hit a FindCoordinator auth failure (missing Describe
+    ACL). librdkafka reports it once and nothing retries it for an assign()-only consumer, so a
+    new occurrence is counted and the result stays `True` from then on."""
     if total > ctx.cycle_state.last_group_auth_errors_total:
         ctx.cycle_state.record_error("auth")
         ctx.cycle_state.last_group_auth_errors_total = total
@@ -148,7 +144,6 @@ def _note_group_auth_errors(ctx: CycleContext, total: int) -> bool:
 
 
 def _watermark_error_class(reason: str) -> str:
-    """Map a watermark failure reason to its `error_class` (auth/connectivity keep theirs)."""
     return reason if reason in ("auth", "connectivity") else "watermark"
 
 
@@ -158,13 +153,11 @@ def _classify_outcome(
     watermarks: dict[TopicPartitionKey, WatermarkResult],
     group_auth_failed: bool,
 ) -> CycleOutcome:
-    """Cycle outcome from the barrier and watermark phases; a missing Describe ACL on
-    `MONITORING_GROUP_ID` fails every cycle."""
+    """Cycle outcome; a missing Describe ACL on `MONITORING_GROUP_ID` fails every cycle."""
     if group_auth_failed:
         return CycleOutcome.FAILURE
     barrier_all_failed = total_partitions > 0 and not barrier.passed_partitions
-    attempted = bool(watermarks)
-    watermark_all_failed = attempted and not any(
+    watermark_all_failed = bool(watermarks) and not any(
         isinstance(r, WatermarkSuccess) for r in watermarks.values()
     )
     if barrier_all_failed or watermark_all_failed:
@@ -175,25 +168,18 @@ def _classify_outcome(
     return CycleOutcome.SUCCESS
 
 
-def _has_valid_result(business: BusinessSnapshot) -> bool:
-    """Whether the snapshot has at least one published lag value: business metrics are available."""
-    return any(result.raw_backlog is not None for result in business.keys.values())
-
-
 def _split_fresh(
     views: list[_KeyView], timed_out: frozenset[int]
 ) -> tuple[list[tuple[_KeyView, int]], list[_KeyView]]:
-    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`."""
-    # Barrier-timed-out and decode-error keys are forced `stale`, and so is a key with no cut yet
-    # (admitted by the poll thread after its partition's cut).
+    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`:
+    barrier-timed-out, decode-error, or no cut yet (admitted by the poll thread after the cut)."""
     live: list[tuple[_KeyView, int]] = []
     stale: list[_KeyView] = []
     for view in views:
-        cut = view.cut_offset
-        if cut is None or view.coordinator_partition in timed_out or view.decode_error:
+        if view.cut_offset is None or view.coordinator_partition in timed_out or view.decode_error:
             stale.append(view)
         else:
-            live.append((view, cut))
+            live.append((view, view.cut_offset))
     return live, stale
 
 
@@ -202,9 +188,8 @@ def run_cycle(
     monotonic: Callable[[], float] = time.monotonic,
     now: Callable[[], ClockReading] = clock_now,
 ) -> CycleResult:
-    """Run one collection cycle: barrier, watermarks, history update, per-key evaluation,
-    state bookkeeping (GC, reset flags), aggregation.
-    Never raises: an unhandled exception is itself a complete failure."""
+    """Run one cycle: barrier, watermarks, history, per-key evaluation, bookkeeping (GC, reset
+    flags), aggregation. Never raises: an unhandled exception is itself a complete failure."""
     settings = ctx.settings
     try:
         barrier = run_barrier(
@@ -229,9 +214,8 @@ def run_cycle(
                 )
                 for (group, topic, partition), gp in ctx.state.snapshot()
             ]
-        group_auth_error_seen = _note_group_auth_errors(ctx, ctx.state.group_auth_errors_total)
-        # From this same locked scan, not a second O(keys) pass over state.py per scrape
-        # (HealthCollector reads these fields directly).
+        auth_failed = _note_group_auth_errors(ctx, ctx.state.group_auth_errors_total)
+        # From this locked scan, not an O(keys) pass per scrape (HealthCollector reads these).
         ctx.cycle_state.groups_monitored = len({v.key[0] for v in views})
         ctx.cycle_state.group_partitions_monitored = len(views)
         ctx.cycle_state.topic_partitions_monitored = len({(v.key[1], v.key[2]) for v in views})
@@ -250,8 +234,7 @@ def run_cycle(
         for r in watermarks.values():
             if isinstance(r, WatermarkFailure):
                 ctx.cycle_state.record_error(_watermark_error_class(r.reason))
-        total = len(ctx.applied_position)
-        outcome = _classify_outcome(total, barrier, watermarks, group_auth_error_seen)
+        outcome = _classify_outcome(len(ctx.applied_position), barrier, watermarks, auth_failed)
         observed = _record_watermarks(ctx.state, watermarks)
         evaluation = _evaluate_keys(
             stale, live, ctx.barrier_state, observed, ctx.cycle_state, settings
@@ -267,8 +250,7 @@ def run_cycle(
             emptied_group_topics=tuple(emptied),
         )
     except Exception:
-        # Empty-values rule: a cycle that raised evaluated no valid pairs, so these must not
-        # keep exporting whatever an earlier cycle last computed.
+        # A raised cycle evaluated no valid pair: don't keep exporting an earlier cycle's values.
         ctx.cycle_state.max_pair_skew_seconds = 0.0
         ctx.cycle_state.max_committed_offset_age_seconds = 0.0
         ctx.cycle_state.max_watermark_age_seconds = 0.0
@@ -356,14 +338,8 @@ def _evaluate_keys(
     settings: Settings,
 ) -> _KeyEvaluations:
     """Evaluate `live` keys; `stale` keys are forced `stale` without it."""
-    result = _KeyEvaluations()
+    result = _KeyEvaluations(keys=dict.fromkeys((view.key for view in stale), _STALE))
     cycle_state.max_pair_skew_seconds = 0.0
-
-    for view in stale:
-        result.keys[view.key] = _STALE
-
-    max_pair_skew = settings.max_pair_skew_seconds
-    max_history = settings.lag_age_max_history_seconds
     for view, committed_offset in live:
         offsets_valid_as_of = barrier_state.offsets_valid_as_of[view.coordinator_partition]
         wm, history = observed.get((view.key[1], view.key[2]), (None, None))
@@ -385,8 +361,8 @@ def _evaluate_keys(
                 history_seen=seen,
                 history_started_at=started_at,
                 previously_truncated=view.previously_truncated,
-                max_pair_skew_seconds=max_pair_skew,
-                max_history_seconds=max_history,
+                max_pair_skew_seconds=settings.max_pair_skew_seconds,
+                max_history_seconds=settings.lag_age_max_history_seconds,
             )
         )
         if outcome.result.state == KeyState.STALE:
@@ -408,7 +384,6 @@ def _evaluate_keys(
                 offsets_valid_as_of,
                 (wm.observed_at.monotonic, wm.observed_at.wall) if wm else None,
             )
-
     return result
 
 
@@ -446,10 +421,9 @@ class Publisher:
 
     def publish(self, result: CycleResult) -> None:
         """Swap in one cycle's result. Never publishes a partially built snapshot."""
-        # Fail closed: only the state series survives a failed cycle. It can still hold
-        # evaluated values (a group-auth failure evaluates keys normally), so they are dropped
-        # rather than relied on being absent; diagnostics go too, since committed offset and
-        # high watermark would reveal the lag. Built outside the lock scrapes take.
+        # Fail closed: only the state series survives a failed cycle. Evaluated values (a
+        # group-auth failure evaluates keys normally) and diagnostics, which would reveal the
+        # lag, are dropped rather than relied on being absent. Built outside the scrape lock.
         states_only = (
             BusinessSnapshot(
                 keys={k: LagAgeResult.omitted(r.state) for k, r in result.business.keys.items()},
@@ -468,7 +442,9 @@ class Publisher:
             if result.outcome is not CycleOutcome.FAILURE:
                 self._business = result.business
                 self._last_success_at = result.completed_at
-                self._available = _has_valid_result(result.business)
+                self._available = any(
+                    r.raw_backlog is not None for r in result.business.keys.values()
+                )
                 self._stale = False
                 return
             if (
@@ -501,9 +477,8 @@ class Publisher:
         with self._lock:
             if not self.bootstrap_complete or self.last_outcome in (None, CycleOutcome.FAILURE):
                 return False
-            if self._last_completed_at is None:
-                return False
-            return now_monotonic - self._last_completed_at <= 2 * self._interval_seconds
+            last = self._last_completed_at
+            return last is not None and now_monotonic - last <= 2 * self._interval_seconds
 
 
 @dataclass
@@ -524,9 +499,7 @@ class Scheduler:
             due = now_
         elif now_ < due:
             self.wait(due - now_)
-
         cycle()
-
         finished = self.monotonic()
         due += self.interval_seconds
         if finished > due:
