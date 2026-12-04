@@ -318,7 +318,8 @@ p = panel("stat", "Last collection cycle",
           description="success: every barrier and watermark request succeeded (excessive skew or a "
                       "decode error can still mark single partitions stale). partial: some failed; affected "
                       "partitions are stale or unavailable (see the table). failure: nothing "
-                      "collected this cycle. unknown: no cycle has finished yet (just started). "
+                      "collected this cycle. unknown: no cycle has finished yet, or bootstrap replay is "
+                      "still running (barrier timeouts are expected then). "
                       "With several exporters selected, every current outcome is listed.")
 p["fieldConfig"]["defaults"]["mappings"] = [{"type": "value", "options": {
     "1": {"color": "text", "index": 0}}}]

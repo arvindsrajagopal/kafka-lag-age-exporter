@@ -137,7 +137,8 @@ Each key gets one state per cycle (`kafka_lag_age_state`); the first condition t
 |---|---|---|
 | `success` | Every barrier partition caught up and every watermark was answered | The new snapshot |
 | `partial` | Some partitions or watermarks failed, or the deadline cut step 2 short | The new snapshot; affected keys `stale` or `unavailable` |
-| `failure` | The barrier failed everywhere, no watermark was answered, `MONITORING_GROUP_ID` lacks its `Describe` ACL (until a restart), or an internal error | See below |
+| `failure` | The barrier failed everywhere (after bootstrap), no watermark was answered, `MONITORING_GROUP_ID` lacks its `Describe` ACL (until a restart), or an internal error | See below |
+| `unknown` | Bootstrap is incomplete and no other `failure` condition holds; barrier timeouts still count as `offset_stream` errors, not as failures | No business series; not ready |
 
 On `failure` with `FAIL_CLOSED=true` (the default), no backlog, lag-age or diagnostic values
 are published; the state series stays (every key `stale` after an internal error; on the

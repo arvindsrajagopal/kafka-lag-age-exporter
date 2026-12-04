@@ -257,11 +257,11 @@ def test_run_cycles_logs_progress_before_bootstrap_completes(
     with caplog.at_level(logging.INFO, logger=main_module.__name__):
         main_module.run_cycles(ctx, publisher, stop, health, heartbeat)
 
-    assert publisher.last_outcome is CycleOutcome.FAILURE
+    assert publisher.last_outcome is CycleOutcome.UNKNOWN
     progress_logs = [r for r in caplog.records if r.message == "bootstrap progress"]
     assert len(progress_logs) == 1
     assert progress_logs[0].elapsed_seconds == 40.0
-    assert health.collection_failures_total == 1
+    assert health.collection_failures_total == 0
     assert heartbeat.is_fresh(0.0, max_age_seconds=0.0) is True
 
 

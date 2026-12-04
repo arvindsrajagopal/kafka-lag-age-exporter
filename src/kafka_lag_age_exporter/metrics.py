@@ -240,7 +240,7 @@ _HELP = {
     "topic_partitions_monitored": "Distinct topic-partitions monitored.",
     "state_capacity_limit": "Configured capacity limit.",
     "state_capacity_exceeded": "At or over capacity.",
-    "last_successful_collection_timestamp_seconds": "Last non-failure cycle.",
+    "last_successful_collection_timestamp_seconds": "Last success or partial cycle.",
     "offsets_topic_records_processed_total": "Records applied or skipped; EOF/errors excluded.",
     "skewed_samples_total": "Keys stale from excessive skew.",
     "collection_failures_total": "Complete-failure cycles.",

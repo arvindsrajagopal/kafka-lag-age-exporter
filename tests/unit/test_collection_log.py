@@ -58,7 +58,7 @@ def test_barrier_timeouts_during_bootstrap_are_not_logged(caplog: pytest.LogCapt
     ctx, log = _ctx(), main_module.CollectionLog()
     ctx.cycle_state.record_error("offset_stream")
     with caplog.at_level(logging.INFO):
-        log.observe(_result(CycleOutcome.PARTIAL, bootstrap_complete=False), ctx, now=0.0)  # type: ignore[arg-type]
+        log.observe(_result(CycleOutcome.UNKNOWN, bootstrap_complete=False), ctx, now=0.0)  # type: ignore[arg-type]
     assert _records(caplog) == []
 
 

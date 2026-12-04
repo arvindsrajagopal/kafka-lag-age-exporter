@@ -48,6 +48,7 @@ class CycleOutcome(StrEnum):
     SUCCESS = "success"
     PARTIAL = "partial"
     FAILURE = "failure"
+    UNKNOWN = "unknown"  # bootstrap incomplete, with no complete-failure condition
 
 
 @dataclass(frozen=True)
@@ -153,15 +154,17 @@ def _classify_outcome(
     watermarks: dict[TopicPartitionKey, WatermarkResult],
     group_auth_failed: bool,
 ) -> CycleOutcome:
-    """Cycle outcome; a missing Describe ACL on `MONITORING_GROUP_ID` fails every cycle."""
+    """Cycle outcome; bootstrap barrier timeouts never set it, a missing Describe ACL fails it."""
     if group_auth_failed:
         return CycleOutcome.FAILURE
     barrier_all_failed = total_partitions > 0 and not barrier.passed_partitions
     watermark_all_failed = bool(watermarks) and not any(
         isinstance(r, WatermarkSuccess) for r in watermarks.values()
     )
-    if barrier_all_failed or watermark_all_failed:
+    if watermark_all_failed or (barrier_all_failed and barrier.bootstrap_complete):
         return CycleOutcome.FAILURE
+    if not barrier.bootstrap_complete:
+        return CycleOutcome.UNKNOWN
     watermark_failed = any(isinstance(r, WatermarkFailure) for r in watermarks.values())
     if barrier.timed_out_partitions or watermark_failed:
         return CycleOutcome.PARTIAL
