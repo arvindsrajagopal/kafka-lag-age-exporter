@@ -153,8 +153,7 @@ clone of this repository (commands run from its root).
      --key ~/kafka-lag-age-certs/client.key https://localhost:9443/metrics | grep offset_lag
    ```
 
-Common problems: `docker logs kafka-lag-age-exporter` (JSON lines) and [Troubleshooting](#troubleshooting);
-for `connectivity`, check advertised listeners resolve inside the container.
+Common problems: `docker logs kafka-lag-age-exporter` (JSON lines) and [Troubleshooting](#troubleshooting).
 
 ## 3. Kubernetes
 Step-by-step guide: [`deploy/k8s/README.md`](deploy/k8s/README.md): build and push the image,
@@ -218,8 +217,9 @@ Prerequisites: Docker (Compose v2), `make`, `git`, `openssl`, Python 3.14. `make
 | `.venv/bin/python deploy/grafana/gen_dashboard.py` | Regenerates the dashboard after a change to it; a unit test fails if the committed JSON differs |
 
 ## Configuration
-Environment variables; times in seconds unless named otherwise. An invalid value stops the
-exporter at start-up with one JSON error line naming the setting or Kafka property, exit code 2.
+Environment variables; times in seconds unless named otherwise. An invalid value (`nan` and `inf`
+too) stops the exporter at start-up with one JSON error line naming the setting or Kafka property,
+exit code 2.
 
 | Setting | Default | Rule |
 |---|---|---|
@@ -245,17 +245,14 @@ exporter at start-up with one JSON error line naming the setting or Kafka proper
 | `GROUP_ALLOWLIST`, `GROUP_DENYLIST`, `TOPIC_ALLOWLIST`, `TOPIC_DENYLIST` | empty (all) | Comma-separated regexes, full match; deny wins |
 | `DIAGNOSTIC_METRICS_ENABLED` | `false` | Adds raw per-key inputs (offsets, ages) |
 
-Numeric settings must be finite; `nan` and `inf` are rejected.
-
 **Kafka client properties:** any `KAFKA_<NAME>` variable becomes a librdkafka property
-(`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name
-a `key=value` file (variables win). `client.id` defaults to `kafka-lag-age-exporter`, suffixed
-`-offsets`/`-watermarks`; give each shard its own. GSSAPI (Kerberos) is rejected. Setting a property the exporter controls is a config error (exit 2): `group.id` (use
+(`KAFKA_BOOTSTRAP_SERVERS` → `bootstrap.servers`, required), and `KAFKA_PROPERTIES_FILE` may name a
+`key=value` file (variables win). `client.id` defaults to `kafka-lag-age-exporter`, suffixed
+`-offsets`/`-watermarks`; give each shard its own. Rejected (exit 2): GSSAPI (Kerberos), turning off
+TLS certificate or hostname verification, and properties the exporter sets itself: `group.id` (use
 `MONITORING_GROUP_ID`), `enable.auto.commit` / `auto.commit.enable`, `enable.auto.offset.store`,
 `isolation.level`, `auto.offset.reset`, `enable.partition.eof`. Any property whose name contains
-`password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is redacted
-from every log and error.
-Properties that turn off TLS certificate or hostname verification are rejected at startup (exit 2).
+`password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is always redacted.
 
 ## Prometheus and probes
 ```yaml
@@ -307,11 +304,11 @@ capped value as at least that old. After a restart, caught-up keys read 0 at onc
 are `warmup` for one cycle, then read "at least" values that grow as the history rebuilds.
 
 Exporter health (`kafka_lag_age_exporter_`): `up`, `ready`, `bootstrap_complete`,
-`bootstrap_progress_ratio`, `business_metrics_available`/`_stale`,
-`last_collection_outcome{outcome}`, `collection_duration_seconds`,
-`collection_errors_total{error_class}` (`config`, `auth`, `connectivity`, `offset_stream`,
-`watermark`, `calculation`, `metrics_endpoint`, `internal` (a bug: an ERROR line has its frames);
-may rise several times per cycle, even a successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
+`bootstrap_progress_ratio`, `business_metrics_available`/`_stale`, `last_collection_outcome{outcome}`,
+`collection_duration_seconds`, `collection_errors_total{error_class}` (`config`, `auth`, `connectivity`,
+`offset_stream`, `watermark`, `calculation`, `metrics_endpoint`, and `internal`: an unexpected error;
+see its ERROR line with traceback frames; any class may rise several times per cycle, even a
+successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
 `watermark_history_entries`, `build_info` and more, each with a HELP line in `/metrics`.
 Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
 
@@ -356,9 +353,9 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Exit code 1 at start | A listener could not bind or load its TLS files; the JSON line names the settings; systemd retries |
 | Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
 | `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
-| `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers, an overloaded exporter, or a transaction left open on `__consumer_offsets` (its keys stay `stale` until it ends; `offsets_topic_max_view_behind_seconds` shows for how long) |
+| `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers, an overloaded exporter, or a transaction left open on `__consumer_offsets` (its keys stay `stale` until it ends; `offsets_topic_max_view_behind_seconds` shows for how long). One already open at start-up gives `stale` keys with no error class; the same gauge shows it |
 | Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
-| `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
+| `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; advertised listeners must resolve from the exporter (inside its container too); shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
 | Lag age marked "(at least)", dashed (`kafka_lag_age_capped 1`) | History does not reach back (after a restart or a recreated topic, or at `LAG_AGE_MAX_HISTORY_SECONDS`); the true age may be higher. After a restart they grow until it reaches back to when the group fell behind |
 | `state_capacity_rejected_total` rising | Raise `MAX_GROUP_PARTITIONS` or shard (it counts commit records, so one busy group raises it fast) |
@@ -380,7 +377,6 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Lag age reads high by up to the gap between watermark observations (one interval normally,
   longer after failed cycles), and by up to one `LAG_AGE_COARSE_STEP_SECONDS` step beyond the
   fine history; beyond `LAG_AGE_MAX_HISTORY_SECONDS` it is only a lower bound.
-- Beyond the tested 12,500 unique topic-partitions per instance, cycles may go `partial`: shard.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
 
 ## Upgrading from 1.0.0
@@ -390,10 +386,14 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Default `MONITORING_GROUP_ID` `backlog-drain-exporter-<CLUSTER_NAME>`, `client.id` `backlog-drain-exporter` | `kafka-lag-age-exporter-<CLUSTER_NAME>`, `kafka-lag-age-exporter`: grant `Describe` on the new group before upgrading, or set `MONITORING_GROUP_ID` (and `KAFKA_CLIENT_ID`, if quotas use it) to the old value |
 | Image, package, command, systemd unit and paths (`/opt/…`, `/etc/…`) `backlog-drain-exporter`; dashboard `backlog-drain.json`, uid `kafka-backlog-drain`, tag `backlog-drain` | `kafka-lag-age-exporter`; `lag-age.json`, uid `kafka-lag-age`, tag `lag-age` (re-import it; saved links change) |
 | Kubernetes resources and Secrets `backlog-drain-exporter*`, ServiceMonitor `serverName` `backlog-drain-exporter` | `kafka-lag-age-exporter*`: recreate the Secrets, and reissue the server certificate with DNS SAN `kafka-lag-age-exporter` ([deploy/k8s](deploy/k8s/README.md)), or scrapes fail TLS |
-| Looser setting checks | Rejected at start-up: non-finite numbers, ports outside 1–65535, metrics and probe listeners on the same address, reload interval below 1, request timeout not above 0, grace below 0, empty `MONITORING_GROUP_ID`, `LOG_LEVEL` not one of the five levels |
-| Kafka properties could turn off TLS verification | Values that turn off certificate or hostname verification (`KAFKA_ENABLE_SSL_CERTIFICATE_VERIFICATION=false`, `KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM=none`) are rejected |
+| Looser setting checks; Kafka properties could turn off TLS verification | Rejected at start-up: non-finite numbers, ports outside 1–65535, metrics and probe listeners on the same address, reload interval below 1, request timeout not above 0, grace below 0, empty `MONITORING_GROUP_ID`, `LOG_LEVEL` not one of the five levels, and values that turn off certificate or hostname verification (`KAFKA_ENABLE_SSL_CERTIFICATE_VERIFICATION=false`, `KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM=none`) |
 | Start-up errors | Configuration and rejected Kafka properties exit with code 2, which the systemd unit does not restart; listener start-up failures (bind, TLS file) exit 1 and are retried. Each logs one JSON line that names no value |
 | No listener limits | 16 concurrent connections per listener, 10 s metrics TLS handshake, 5 s probe idle timeout, query strings ignored, bodiless error responses |
+| `offsets_topic_records_processed_total` also counted partition-EOF and error events | Counts only `__consumer_offsets` records, so it reads lower |
+| Unexpected errors in a cycle had no error class | `collection_errors_total` class `internal`: one ERROR line with traceback frames, never the message |
+| Malformed offset-commit keys were not counted | They count in `decoder_errors_total` |
+| During bootstrap, expected barrier timeouts counted as failed cycles | `last_collection_outcome` is `unknown` while bootstrap replays, `collection_failures_total` does not rise, and `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
+| Keys behind a transaction left open on `__consumer_offsets` could look fresh | They go `stale` once the view is older than `MAX_PAIR_SKEW_SECONDS`; new gauge `offsets_topic_max_view_behind_seconds` shows how far the view trails the log end |
 
 ## License
 Copyright 2026 Arvind Rajagopal. Licensed under the Apache License, Version 2.0; see `LICENSE`.
