@@ -113,6 +113,10 @@ itest-env: setup ## Integration tests for a test environment (ENV=...)
 # shell as a quoted environment variable, so no value can be run as a command.
 IMAGE_PLATFORM ?=
 export IMAGE_PLATFORM
+# Set to 1 to rebuild every layer, e.g. when `make scan` reports a fixable OS package finding
+# that a cached `apt-get upgrade` layer still carries.
+IMAGE_NO_CACHE ?=
+export IMAGE_NO_CACHE
 
 image: ## Build the container image (:dev, plus an immutable :<version>-<git revision> from a clean commit)
 	@version="$(IMAGE_VERSION)"; revision="$(IMAGE_REVISION)"; tags="-t kafka-lag-age-exporter:dev"; \
@@ -120,7 +124,8 @@ image: ## Build the container image (:dev, plus an immutable :<version>-<git rev
 	  :*|*:|*-dirty) echo "image: version '$$version' / revision '$$revision' is not a clean commit; no immutable tag" ;; \
 	  *) tags="$$tags -t kafka-lag-age-exporter:$$version-$$revision" ;; \
 	esac; \
-	docker build $${IMAGE_PLATFORM:+--platform "$$IMAGE_PLATFORM"} \
+	cache=; [ "$$IMAGE_NO_CACHE" = 1 ] && cache=--no-cache; \
+	docker build $${IMAGE_PLATFORM:+--platform "$$IMAGE_PLATFORM"} $$cache \
 	  --build-arg VERSION="$${version:-0.0.0}" --build-arg REVISION="$$revision" $$tags .
 
 audit: setup ## Check the pinned runtime dependencies for known CVEs (pip-audit; needs internet)
