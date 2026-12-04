@@ -209,6 +209,7 @@ _ERROR_CLASSES = (
     "watermark",
     "calculation",
     "metrics_endpoint",
+    "internal",
 )
 _SKIP_REASONS = ("group_metadata", "group_state", "unknown_key_type")
 _OUTCOMES = ("unknown", "success", "partial", "failure")

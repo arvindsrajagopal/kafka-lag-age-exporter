@@ -189,6 +189,7 @@ def test_collection_errors_and_decoder_skipped_preseeded_with_every_class() -> N
         "metrics_endpoint",
     ):
         assert f'error_class="{error_class}"' in output
+    assert 'kafka_lag_age_exporter_collection_errors_total{error_class="internal"} 0.0' in output
     assert 'kafka_lag_age_exporter_collection_errors_total{error_class="watermark"} 2.0' in output
     for reason in ("group_state", "unknown_key_type"):
         assert f'reason="{reason}"' in output

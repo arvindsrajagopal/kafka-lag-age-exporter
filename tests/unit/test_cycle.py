@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import threading
 from concurrent.futures import Future
 from itertools import pairwise
@@ -23,6 +25,7 @@ from cycle_fakes import (
 from kafka_lag_age_exporter import cycle
 from kafka_lag_age_exporter.clock import ClockReading
 from kafka_lag_age_exporter.engine import KeyState
+from kafka_lag_age_exporter.log import JsonFormatter
 from kafka_lag_age_exporter.state import StreamState
 
 
@@ -162,6 +165,31 @@ def test_unhandled_exception_resets_the_cycle_scoped_health_fields() -> None:
     assert ctx.cycle_state.max_pair_skew_seconds == 0.0
     assert ctx.cycle_state.max_committed_offset_age_seconds == 0.0
     assert ctx.cycle_state.max_watermark_age_seconds == 0.0
+
+
+def test_unhandled_exception_counts_one_internal_error_and_logs_frames_not_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The message may carry anything; only the type and frames are logged."""
+    state = StreamState(max_group_partitions=10)
+    consumer = FakeBarrierConsumer({}, raises=ValueError("SECRET-MSG-123"))
+    ctx = make_ctx(consumer, FakeAdminClient({}), state, {0: 0})
+
+    with caplog.at_level(logging.DEBUG):
+        cycle.run_cycle(ctx)
+
+    errors = ctx.cycle_state.errors_snapshot()
+    assert errors["internal"] == 1
+    assert errors["calculation"] == 0  # skewed_samples_total is unaffected
+    (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.exc_info is None
+    line = JsonFormatter().format(record)
+    payload = json.loads(line)
+    assert payload["error_class"] == "internal"
+    assert payload["exception_type"] == "ValueError"
+    assert any(frame["function"] == "run_cycle" for frame in payload["frames"])
+    assert all({"file", "line", "function"} == set(frame) for frame in payload["frames"])
+    assert "SECRET-MSG-123" not in caplog.text + line
 
 
 def test_unknown_topic_gc_advances_and_a_valid_answer_resets() -> None:

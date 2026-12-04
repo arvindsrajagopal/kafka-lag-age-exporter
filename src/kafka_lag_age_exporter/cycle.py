@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
+import traceback
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +42,7 @@ from kafka_lag_age_exporter.watermarks import (
 GroupTopicPartition = tuple[str, str, int]
 GroupTopic = tuple[str, str]
 _STALE = LagAgeResult.omitted(KeyState.STALE)
+logger = logging.getLogger(__name__)
 
 
 class CycleOutcome(StrEnum):
@@ -252,7 +255,9 @@ def run_cycle(
             bootstrap_complete=barrier.bootstrap_complete,
             emptied_group_topics=tuple(emptied),
         )
-    except Exception:
+    except Exception as exc:
+        ctx.cycle_state.record_error("internal")
+        _log_internal_error(exc)
         # A raised cycle evaluated no valid pair: don't keep exporting an earlier cycle's values.
         ctx.cycle_state.max_pair_skew_seconds = 0.0
         ctx.cycle_state.max_committed_offset_age_seconds = 0.0
@@ -269,6 +274,19 @@ def run_cycle(
             bootstrap_complete=ctx.cycle_state.bootstrap_complete,
             emptied_group_topics=(),
         )
+
+
+def _log_internal_error(exc: Exception) -> None:
+    """One ERROR line with the exception type and traceback frames."""
+    # Never the message, args or exc_info: an exception's text can carry hosts or credentials.
+    frames = [
+        {"file": frame.filename, "line": frame.lineno, "function": frame.name}
+        for frame in traceback.extract_tb(exc.__traceback__)
+    ]
+    logger.error(
+        "unhandled exception in a collection cycle",
+        extra={"error_class": "internal", "exception_type": type(exc).__name__, "frames": frames},
+    )
 
 
 def _persist_and_aggregate(

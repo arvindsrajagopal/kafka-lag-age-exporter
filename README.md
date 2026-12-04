@@ -310,8 +310,8 @@ Exporter health (`kafka_lag_age_exporter_`): `up`, `ready`, `bootstrap_complete`
 `bootstrap_progress_ratio`, `business_metrics_available`/`_stale`,
 `last_collection_outcome{outcome}`, `collection_duration_seconds`,
 `collection_errors_total{error_class}` (`config`, `auth`, `connectivity`, `offset_stream`,
-`watermark`, `calculation`, `metrics_endpoint`; may rise several times per cycle, even a
-successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
+`watermark`, `calculation`, `metrics_endpoint`, `internal` (a bug: an ERROR line has its frames);
+may rise several times per cycle, even a successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
 `watermark_history_entries`, `build_info` and more, each with a HELP line in `/metrics`.
 Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
 

@@ -55,6 +55,8 @@ _ERROR_HINTS = {  # actionable, secret-free text per error class
     "calculation": "pair skew above MAX_PAIR_SKEW_SECONDS; affected keys are stale this cycle",
     "metrics_endpoint": "metrics TLS certificate reload failed; the previously loaded "
     "certificate stays in use",
+    "internal": "an unexpected error in a collection cycle; see its ERROR line with the "
+    "traceback frames and report it",
 }
 
 

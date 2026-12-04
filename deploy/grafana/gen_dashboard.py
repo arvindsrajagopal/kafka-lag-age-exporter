@@ -199,7 +199,8 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 | auth | TLS, SASL or permission failure | Check certificates or credentials and the exporter's required ACLs |
 | config | Invalid setting | The exporter log names the setting |
 | calculation | Positions and topic ends read too far apart (over MAX_PAIR_SKEW_SECONDS); those partitions marked untrusted | Usually follows slow cycles; check the freshness chart |
-| metrics_endpoint | A /metrics scrape or certificate reload failed | Check Prometheus's client certificate and certificate rotation |"""
+| metrics_endpoint | A /metrics scrape or certificate reload failed | Check Prometheus's client certificate and certificate rotation |
+| internal | An unexpected error inside a collection cycle (a bug); that cycle failed | Find the exporter's ERROR line with its traceback frames and report it |"""
 
 # 1. Lag age: the answer -----------------------------------------------------------------------
 row("Lag age", 0)

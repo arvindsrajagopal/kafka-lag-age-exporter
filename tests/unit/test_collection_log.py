@@ -163,6 +163,10 @@ def test_metrics_endpoint_hint_names_only_the_counted_reload_failure() -> None:
     )
 
 
+def test_internal_errors_have_a_fixed_hint_pointing_at_the_traceback_line() -> None:
+    assert "traceback" in main_module._ERROR_HINTS["internal"]
+
+
 def test_log_fields_carry_counts_and_fixed_hints_only(caplog: pytest.LogCaptureFixture) -> None:
     """No hosts, client IDs, group/topic names or secrets in the log line."""
     ctx, log = _ctx(), main_module.CollectionLog()
