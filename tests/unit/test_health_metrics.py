@@ -157,6 +157,7 @@ def test_last_collection_outcome_one_hot_unknown_before_first_cycle() -> None:
     assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="success"} 0.0' in output
     assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="partial"} 0.0' in output
     assert 'kafka_lag_age_exporter_last_collection_outcome{outcome="failure"} 0.0' in output
+    assert "kafka_lag_age_exporter_offsets_topic_max_view_behind_seconds 0.0" in output
 
 
 def test_last_collection_outcome_one_hot_after_a_cycle() -> None:
@@ -292,6 +293,7 @@ def test_barrier_and_watermark_phase_gauges() -> None:
     barrier_state = BarrierState()
     barrier_state.last_max_catchup_lag = 12.0
     barrier_state.last_partitions_fresh = 4
+    barrier_state.last_max_view_behind = 45.0
     watermark_state = WatermarkCollectorState()
     watermark_state.batches_in_flight_max = 3
     watermark_state.deadline_exceeded_total = 2
@@ -304,6 +306,7 @@ def test_barrier_and_watermark_phase_gauges() -> None:
 
     assert "kafka_lag_age_exporter_offsets_topic_max_catchup_lag 12.0" in output
     assert "kafka_lag_age_exporter_offsets_topic_partitions_fresh 4.0" in output
+    assert "kafka_lag_age_exporter_offsets_topic_max_view_behind_seconds 45.0" in output
     assert "kafka_lag_age_exporter_watermark_batches_in_flight_max 3.0" in output
     assert "kafka_lag_age_exporter_watermark_deadline_exceeded_total 2.0" in output
 

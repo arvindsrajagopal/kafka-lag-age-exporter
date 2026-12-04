@@ -153,6 +153,51 @@ def test_an_open_transaction_at_the_first_barrier_leaves_no_stamp_but_bootstraps
     assert barrier_state.offsets_valid_as_of == {}
 
 
+def test_view_behind_is_zero_when_healthy_grows_while_behind_and_clears_on_recovery() -> None:
+    clock, barrier_state = _Clock(), barrier.BarrierState()
+    _barrier(barrier_state, clock, applied=10, lso=10, end=10)
+    healthy = barrier_state.last_max_view_behind
+    behind = []
+    for _ in range(3):  # a hung transaction: the stamp stays at 1000
+        clock.value += _INTERVAL
+        _barrier(barrier_state, clock, applied=10, lso=10, end=12)
+        behind.append(barrier_state.last_max_view_behind)
+    clock.value += _INTERVAL
+
+    _barrier(barrier_state, clock, applied=13, lso=13, end=13)
+
+    assert healthy == 0.0
+    assert behind == [15.0, 30.0, 45.0]
+    assert barrier_state.last_max_view_behind == 0.0
+
+
+def test_view_behind_compares_the_position_floored_at_low_like_the_stamp() -> None:
+    clock, barrier_state = _Clock(), barrier.BarrierState()
+
+    _barrier(barrier_state, clock, applied=0, lso=100, end=100, low=100)
+
+    assert barrier_state.last_max_view_behind == 0.0
+
+
+def test_view_behind_of_a_never_stamped_partition_counts_from_bootstrap_start() -> None:
+    clock, barrier_state = _Clock(), barrier.BarrierState(bootstrap_started_at=990.0)
+
+    _barrier(barrier_state, clock, applied=10, lso=10, end=12)
+
+    assert barrier_state.offsets_valid_as_of == {}
+    assert barrier_state.last_max_view_behind == 10.0
+
+
+def test_view_behind_is_zero_when_no_partition_was_answered() -> None:
+    clock, barrier_state = _Clock(), barrier.BarrierState()
+    _barrier(barrier_state, clock, applied=10, lso=10, end=12)
+    clock.value += _INTERVAL
+
+    _barrier(barrier_state, clock, applied=10, lso=10, end=12, fail=True)
+
+    assert barrier_state.last_max_view_behind == 0.0
+
+
 def _cycle(ctx: cycle.CycleContext, clock: _Clock, applied: int, end: int) -> cycle.CycleResult:
     """Run one cycle at `clock`; partition 0's LSO is `applied`, the key's watermark 50."""
     ctx.applied_position[0] = applied

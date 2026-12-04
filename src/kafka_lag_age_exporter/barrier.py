@@ -30,6 +30,7 @@ class BarrierState:
     # (end offset, query time) of the last earlier cycle that answered each partition
     previous_ends: dict[int, tuple[int, float]] = field(default_factory=dict)
     last_max_catchup_lag: float = 0.0
+    last_max_view_behind: float = 0.0
     last_partitions_fresh: int = 0
     last_progress_ratio: float = 0.0  # computed per cycle so scrapes never take the state lock
 
@@ -78,6 +79,18 @@ def _stamp(barrier_state: BarrierState, partition: int, position: int, t_query: 
     previous = barrier_state.previous_ends.get(partition)
     if previous is not None and position >= previous[0]:
         barrier_state.offsets_valid_as_of[partition] = previous[1]
+
+
+def _view_behind(
+    barrier_state: BarrierState, partition: int, position: int, t_query: float
+) -> float:
+    """How long the view has trailed the end offset; a never-stamped one counts from bootstrap
+    start, since no earlier view of that partition was ever valid."""
+    if position >= barrier_state.end_offsets[partition]:
+        return 0.0
+    stamps = barrier_state.offsets_valid_as_of
+    valid_as_of = stamps.get(partition, barrier_state.bootstrap_started_at)
+    return max(0.0, t_query - valid_as_of)
 
 
 def _list_offsets(
@@ -177,21 +190,24 @@ def run_barrier(
                 )
 
     passed: set[int] = set()
-    max_catchup_lag = 0.0
+    max_catchup_lag = max_view_behind = 0.0
     with state.condition:
         for partition, (low, target, t_query) in queried.items():
             current = applied_position[partition]
+            position = max(current, low)
             # Measured from `low` at the least: nothing below it exists to catch up on (0 for an
             # empty partition, and the real distance while a reset's placeholder is pending).
-            max_catchup_lag = max(max_catchup_lag, target - max(current, low))  # starts at 0.0
+            max_catchup_lag = max(max_catchup_lag, target - position)  # starts at 0.0
             if current < target and target > low:  # an empty partition always passes
                 timed_out.add(partition)
                 barrier_state.collection_errors_total += 1
-                continue
-            state.cut_partition(partition)
-            _stamp(barrier_state, partition, max(current, low), t_query)
-            barrier_state.bootstrapped_partitions.add(partition)
-            passed.add(partition)
+            else:
+                state.cut_partition(partition)
+                _stamp(barrier_state, partition, position, t_query)
+                barrier_state.bootstrapped_partitions.add(partition)
+                passed.add(partition)
+            behind = _view_behind(barrier_state, partition, position, t_query)
+            max_view_behind = max(max_view_behind, behind)
         barrier_state.last_progress_ratio = bootstrap_progress_ratio(
             barrier_state, applied_position
         )
@@ -200,6 +216,7 @@ def run_barrier(
 
     bootstrap_complete = barrier_state.bootstrapped_partitions.issuperset(applied_position)
     barrier_state.last_max_catchup_lag = max_catchup_lag
+    barrier_state.last_max_view_behind = max_view_behind
     barrier_state.last_partitions_fresh = len(passed)
     if bootstrap_complete and barrier_state.bootstrap_duration_frozen is None:
         barrier_state.bootstrap_duration_frozen = monotonic() - barrier_state.bootstrap_started_at
