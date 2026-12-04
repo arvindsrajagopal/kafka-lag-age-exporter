@@ -19,5 +19,6 @@ Install:
 The unit sets `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true` and
 makes every path in the table read-only: the exporter writes nothing to disk, like the container's
 read-only root filesystem. Renew certificates as another user (e.g. root); the exporter only reads
-them and reloads on change. Exit 2 (config error) is never restarted; listener bind or TLS-file
-failures exit 1 and are retried. `journalctl -u kafka-lag-age-exporter` shows the JSON line naming the setting.
+them and reloads on change. Exit 2 is a configuration error: one JSON line naming the setting or
+Kafka property, never restarted. Exit 1 is a listener bind or TLS-file failure: one `listener could not start`
+line, restarted. `journalctl -u kafka-lag-age-exporter` shows the line.

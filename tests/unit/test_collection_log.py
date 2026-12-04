@@ -163,6 +163,14 @@ def test_metrics_endpoint_hint_names_only_the_counted_reload_failure() -> None:
     )
 
 
+def test_listener_start_hint_says_it_is_retried_and_what_to_check() -> None:
+    """A listener start-up failure is not a configuration error, so it has its own fixed hint."""
+    assert main_module._LISTENER_START_HINT == (
+        "the exporter exits 1 so its service manager retries it; check that the named address "
+        "and port are free and any named TLS files are readable"
+    )
+
+
 def test_internal_errors_have_a_fixed_hint_pointing_at_the_traceback_line() -> None:
     assert "traceback" in main_module._ERROR_HINTS["internal"]
 

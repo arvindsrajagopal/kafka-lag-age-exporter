@@ -43,6 +43,10 @@ _BOOTSTRAP_PROGRESS_LOG_INTERVAL_SECONDS = 30.0  # bootstrap replay progress
 _DEGRADED_REPEAT_SECONDS = 60.0  # A persisting degradation is re-logged at most this often
 _CONFIG_ERROR_EXIT_CODE = 2  # the usual exit code for a usage or configuration error
 _LISTENER_START_EXIT_CODE = 1  # a held port or a half-written certificate can clear on restart
+_LISTENER_START_HINT = (
+    "the exporter exits 1 so its service manager retries it; check that the named address "
+    "and port are free and any named TLS files are readable"
+)
 _ERROR_HINTS = {  # actionable, secret-free text per error class
     "config": "invalid configuration; the startup error names the setting",
     "auth": "TLS/SASL or ACL failure; check credentials and the README's required ACLs",
@@ -390,10 +394,10 @@ def _log_config_error(detail: str) -> int:
 
 
 def _listener_start_failed(consumer: Consumer, detail: str) -> int:
-    """Close the unused consumer and log one config error naming the settings, never values."""
+    """Close the unused consumer and log one listener error naming the settings, never values."""
     consumer.close()
     # The exception text can name hosts or file paths, so only the fixed detail is logged.
-    _log_config_error(detail)
+    logger.error("listener could not start", extra={"detail": detail, "hint": _LISTENER_START_HINT})
     return _LISTENER_START_EXIT_CODE
 
 
