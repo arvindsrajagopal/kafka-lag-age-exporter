@@ -85,9 +85,12 @@ def _is_monitored(key: decoder.OffsetCommitKey, settings: Settings) -> bool:
 def apply_batch(messages: list[Message], ctx: PollContext) -> None:
     """Apply one polled batch to state under the state lock, then notify barrier waiters."""
     with ctx.state.condition:
-        for msg in messages:
-            if _apply_message(msg, ctx):
-                ctx.state.records_processed_total += 1
+        records = 0
+        try:
+            for msg in messages:
+                records += _apply_message(msg, ctx)
+        finally:  # a raising record still leaves the ones before it counted
+            ctx.state.records_processed_total += records
         ctx.state.condition.notify_all()
 
 

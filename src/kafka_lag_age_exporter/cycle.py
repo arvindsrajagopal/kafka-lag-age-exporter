@@ -53,6 +53,10 @@ class CycleOutcome(StrEnum):
     FAILURE = "failure"
     UNKNOWN = "unknown"  # bootstrap incomplete, with no complete-failure condition
 
+    @property
+    def succeeded(self) -> bool:
+        return self in (CycleOutcome.SUCCESS, CycleOutcome.PARTIAL)
+
 
 @dataclass(frozen=True)
 class BusinessSnapshot:
@@ -158,16 +162,15 @@ def _classify_outcome(
     group_auth_failed: bool,
 ) -> CycleOutcome:
     """Cycle outcome; bootstrap barrier timeouts never set it, a missing Describe ACL fails it."""
-    if group_auth_failed:
-        return CycleOutcome.FAILURE
-    barrier_all_failed = total_partitions > 0 and not barrier.passed_partitions
     watermark_all_failed = bool(watermarks) and not any(
         isinstance(r, WatermarkSuccess) for r in watermarks.values()
     )
-    if watermark_all_failed or (barrier_all_failed and barrier.bootstrap_complete):
+    if group_auth_failed or watermark_all_failed:
         return CycleOutcome.FAILURE
     if not barrier.bootstrap_complete:
         return CycleOutcome.UNKNOWN
+    if total_partitions > 0 and not barrier.passed_partitions:
+        return CycleOutcome.FAILURE
     watermark_failed = any(isinstance(r, WatermarkFailure) for r in watermarks.values())
     if barrier.timed_out_partitions or watermark_failed:
         return CycleOutcome.PARTIAL
@@ -177,13 +180,13 @@ def _classify_outcome(
 def _split_fresh(
     views: list[_KeyView], timed_out: frozenset[int], stamped: Container[int]
 ) -> tuple[list[tuple[_KeyView, int]], list[_KeyView]]:
-    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`:
-    barrier-timed-out, never-stamped partition, decode-error, or no cut yet (admitted by the
-    poll thread after the cut)."""
+    """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`."""
     live: list[tuple[_KeyView, int]] = []
     stale: list[_KeyView] = []
     for view in views:
         p = view.coordinator_partition
+        # Stale: barrier-timed-out, never-stamped partition, decode error, or no cut yet (a key
+        # the poll thread admitted after the cut).
         if view.cut_offset is None or view.decode_error or p in timed_out or p not in stamped:
             stale.append(view)
         else:
@@ -365,6 +368,8 @@ def _evaluate_keys(
     """Evaluate `live` keys; `stale` keys are forced `stale` without it."""
     result = _KeyEvaluations(keys=dict.fromkeys((view.key for view in stale), _STALE))
     cycle_state.max_pair_skew_seconds = 0.0
+    max_pair_skew = settings.max_pair_skew_seconds
+    max_history = settings.lag_age_max_history_seconds
     for view, committed_offset in live:
         offsets_valid_as_of = barrier_state.offsets_valid_as_of[view.coordinator_partition]
         wm, history = observed.get((view.key[1], view.key[2]), (None, None))
@@ -386,8 +391,8 @@ def _evaluate_keys(
                 history_seen=seen,
                 history_started_at=started_at,
                 previously_truncated=view.previously_truncated,
-                max_pair_skew_seconds=settings.max_pair_skew_seconds,
-                max_history_seconds=settings.lag_age_max_history_seconds,
+                max_pair_skew_seconds=max_pair_skew,
+                max_history_seconds=max_history,
             )
         )
         if outcome.result.state == KeyState.STALE:
@@ -457,6 +462,9 @@ class Publisher:
             if result.outcome is CycleOutcome.FAILURE
             else None
         )
+        available = states_only is None and any(
+            r.raw_backlog is not None for r in result.business.keys.values()
+        )
         with self._lock:
             self.last_outcome = result.outcome
             self._last_completed_at = result.completed_at
@@ -466,11 +474,9 @@ class Publisher:
                 return
             if result.outcome is not CycleOutcome.FAILURE:
                 self._business = result.business
-                if result.outcome in (CycleOutcome.SUCCESS, CycleOutcome.PARTIAL):
+                if result.outcome.succeeded:
                     self._last_success_at = result.completed_at
-                self._available = any(
-                    r.raw_backlog is not None for r in result.business.keys.values()
-                )
+                self._available = available
                 self._stale = False
                 return
             if (

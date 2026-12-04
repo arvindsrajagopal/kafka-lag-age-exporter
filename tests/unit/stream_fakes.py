@@ -51,12 +51,12 @@ class FakeConsumer:
         self.commit_called = True
 
 
-def encode_string(value: str) -> bytes:
-    body = value.encode("utf-8")
+def encode_string(value: str | bytes) -> bytes:
+    body = value.encode("utf-8") if isinstance(value, str) else value
     return len(body).to_bytes(2, "big", signed=True) + body
 
 
-def encode_key(group: str, topic: str, partition: int, key_type: int = 1) -> bytes:
+def encode_key(group: str | bytes, topic: str | bytes, partition: int, key_type: int = 1) -> bytes:
     return (
         key_type.to_bytes(2, "big", signed=True)
         + encode_string(group)

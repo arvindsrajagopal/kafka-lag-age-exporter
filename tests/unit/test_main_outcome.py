@@ -6,14 +6,13 @@ import logging
 import threading
 
 import pytest
-from confluent_kafka import KafkaError, KafkaException
 from cycle_fakes import (
     FakeAdminClient,
     FakeBarrierConsumer,
     bootstrapped_ctx,
-    err_future,
     make_ctx,
     ok_future,
+    transport_error,
 )
 
 from kafka_lag_age_exporter import __main__ as main_module
@@ -38,9 +37,15 @@ def _keyed_state(partitions: tuple[int, ...] = (0,)) -> StreamState:
     return state
 
 
+def _auth_failed_ctx() -> CycleContext:
+    """The two-partition bootstrap context after a Describe authorization failure."""
+    state = StreamState(max_group_partitions=10)
+    state.group_auth_errors_total = 1
+    return _two_partition_ctx(FakeAdminClient({}), state)
+
+
 def _one_answered_one_failed() -> FakeAdminClient:
-    failed = err_future(KafkaException(KafkaError(KafkaError._TRANSPORT)))
-    return FakeAdminClient({("t", 0): ok_future(10), ("t", 1): failed})
+    return FakeAdminClient({("t", 0): ok_future(10), ("t", 1): transport_error()})
 
 
 def test_bootstrap_barrier_timeouts_everywhere_are_unknown_and_still_counted() -> None:
@@ -75,9 +80,7 @@ def test_bootstrap_with_some_watermarks_failed_is_unknown_not_partial() -> None:
 
 
 def test_bootstrap_describe_authorization_failure_is_still_a_failure() -> None:
-    state = StreamState(max_group_partitions=10)
-    state.group_auth_errors_total = 1
-    ctx = _two_partition_ctx(FakeAdminClient({}), state)
+    ctx = _auth_failed_ctx()
 
     result = cycle.run_cycle(ctx)
 
@@ -86,8 +89,7 @@ def test_bootstrap_describe_authorization_failure_is_still_a_failure() -> None:
 
 
 def test_bootstrap_watermark_phase_with_no_success_is_still_a_failure() -> None:
-    failed = err_future(KafkaException(KafkaError(KafkaError._TRANSPORT)))
-    ctx = _two_partition_ctx(FakeAdminClient({("t", 0): failed}), _keyed_state())
+    ctx = _two_partition_ctx(FakeAdminClient({("t", 0): transport_error()}), _keyed_state())
 
     result = cycle.run_cycle(ctx)
 
@@ -117,7 +119,7 @@ def _complete_failure_flags(ctx: CycleContext, monkeypatch: pytest.MonkeyPatch) 
     return flags
 
 
-def test_unknown_bootstrap_cycle_lets_an_unknown_topic_answer_count_toward_gc(
+def test_unknown_bootstrap_cycle_is_not_a_complete_failure_for_gc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _two_partition_ctx(FakeAdminClient({}), StreamState(max_group_partitions=10))
@@ -128,9 +130,7 @@ def test_unknown_bootstrap_cycle_lets_an_unknown_topic_answer_count_toward_gc(
 
 
 def test_failure_during_bootstrap_never_counts_toward_gc(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = StreamState(max_group_partitions=10)
-    state.group_auth_errors_total = 1
-    ctx = _two_partition_ctx(FakeAdminClient({}), state)
+    ctx = _auth_failed_ctx()
     flags = _complete_failure_flags(ctx, monkeypatch)
 
     assert cycle.run_cycle(ctx).outcome is CycleOutcome.FAILURE
@@ -181,11 +181,7 @@ def test_unknown_bootstrap_cycle_is_neither_a_failure_nor_a_success(
 def test_failure_during_bootstrap_still_counts_and_is_not_a_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    state = StreamState(max_group_partitions=10)
-    state.group_auth_errors_total = 1
-    ctx = _two_partition_ctx(FakeAdminClient({}), state)
-
-    health, publisher = _run_one_tick(ctx, monkeypatch)
+    health, publisher = _run_one_tick(_auth_failed_ctx(), monkeypatch)
 
     assert publisher.last_outcome is CycleOutcome.FAILURE
     assert health.collection_failures_total == 1

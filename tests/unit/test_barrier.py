@@ -240,7 +240,7 @@ def test_each_partitions_end_offset_is_recorded_without_changing_the_outcome() -
 
     result = _run(admin, state, applied_position, barrier_state, timeout_seconds=3.0)
 
-    assert barrier_state.end_offsets == {0: 12, 1: 5}
+    assert {p: end for p, (end, _) in barrier_state.previous_ends.items()} == {0: 12, 1: 5}
     assert barrier_state.latest_targets == {0: 10, 1: 5}
     assert result.passed_partitions == frozenset({0, 1})
 
@@ -268,7 +268,7 @@ def test_a_failed_end_offset_answer_fails_the_partition_like_a_failed_lso() -> N
     assert key_state is not None
     assert key_state.cut_offset == 7
     assert barrier_state.offsets_valid_as_of == {0: 1000.0, 1: 1030.0}
-    assert barrier_state.end_offsets == {1: 0}
+    assert barrier_state.previous_ends == {0: (10, 1000.0), 1: (0, 1030.0)}
 
 
 class _EndSubmitFailsAdmin(BarrierAdmin):
@@ -291,7 +291,7 @@ def test_a_failed_end_offset_submit_fails_every_partition_once() -> None:
     assert result.timed_out_partitions == frozenset({0, 1})
     assert result.passed_partitions == frozenset()
     assert barrier_state.collection_errors_total == 2
-    assert barrier_state.end_offsets == {}
+    assert barrier_state.previous_ends == {}
     assert barrier_state.offsets_valid_as_of == {}
 
 

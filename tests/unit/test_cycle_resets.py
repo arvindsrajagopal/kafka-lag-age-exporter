@@ -16,6 +16,7 @@ from cycle_fakes import (
     cycle_settings,
     err_future,
     ok_future,
+    transport_error,
 )
 
 from kafka_lag_age_exporter import cycle
@@ -23,10 +24,6 @@ from kafka_lag_age_exporter.engine import KeyState, LagAgeResult
 from kafka_lag_age_exporter.state import StreamState
 
 _KEY = ("g", "t", 0)
-
-
-def _transport_error() -> Any:
-    return err_future(KafkaException(KafkaError(KafkaError._TRANSPORT)))
 
 
 def _answer(ctx: cycle.CycleContext, consumer: Any, answers: dict[tuple[str, int], Any]) -> None:
@@ -46,7 +43,7 @@ def test_truncation_held_through_an_unavailable_cycle_counts_once() -> None:
 
     _answer(ctx, consumer, {("t", 0): ok_future(100)})
     assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.RESET
-    _answer(ctx, consumer, {("t", 0): _transport_error()})
+    _answer(ctx, consumer, {("t", 0): transport_error()})
     assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.UNAVAILABLE
     _answer(ctx, consumer, {("t", 0): ok_future(100)})
     assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.RESET
@@ -66,7 +63,7 @@ def test_a_failed_or_negative_watermark_leaves_the_history_intact() -> None:
     assert history is not None
     before = (list(history.watermarks), list(history.seen), history.started_at)
 
-    for answer in (ok_future(-1001), _transport_error()):
+    for answer in (ok_future(-1001), transport_error()):
         _answer(ctx, consumer, {("t", 0): answer})
         assert cycle.run_cycle(ctx).business.keys[_KEY].state == KeyState.UNAVAILABLE
         after = state.watermark_history("t", 0)

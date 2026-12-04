@@ -26,7 +26,6 @@ class BarrierState:
     bootstrapped_partitions: set[int] = field(default_factory=set)
     low_watermarks: dict[int, int] = field(default_factory=dict)  # each partition's initial low
     latest_targets: dict[int, int] = field(default_factory=dict)  # latest barrier target queried
-    end_offsets: dict[int, int] = field(default_factory=dict)  # this cycle's answered end offsets
     # (end offset, query time) of the last earlier cycle that answered each partition
     previous_ends: dict[int, tuple[int, float]] = field(default_factory=dict)
     last_max_catchup_lag: float = 0.0
@@ -70,10 +69,12 @@ def bootstrap_progress_ratio(
     return max(0.0, min(1.0, numerator / denominator))
 
 
-def _stamp(barrier_state: BarrierState, partition: int, position: int, t_query: float) -> None:
-    """Stamp the view with the latest query time whose end offset is applied; an open
-    transaction can hold the end above the position, and then the stamp ages."""
-    if position >= barrier_state.end_offsets[partition]:
+def _stamp(
+    barrier_state: BarrierState, partition: int, position: int, caught_up: bool, t_query: float
+) -> None:
+    """Stamp the view with the latest query time whose end offset is applied."""
+    # An open transaction can hold the end above the position; the stamp then ages.
+    if caught_up:
         barrier_state.offsets_valid_as_of[partition] = t_query
         return
     previous = barrier_state.previous_ends.get(partition)
@@ -82,12 +83,12 @@ def _stamp(barrier_state: BarrierState, partition: int, position: int, t_query: 
 
 
 def _view_behind(
-    barrier_state: BarrierState, partition: int, position: int, t_query: float
+    barrier_state: BarrierState, partition: int, caught_up: bool, t_query: float
 ) -> float:
-    """How long the view has trailed the end offset; a never-stamped one counts from bootstrap
-    start, since no earlier view of that partition was ever valid."""
-    if position >= barrier_state.end_offsets[partition]:
+    """How long the view has trailed the end offset."""
+    if caught_up:
         return 0.0
+    # A never-stamped partition counts from bootstrap start: no earlier view of it was valid.
     stamps = barrier_state.offsets_valid_as_of
     valid_as_of = stamps.get(partition, barrier_state.bootstrap_started_at)
     return max(0.0, t_query - valid_as_of)
@@ -129,12 +130,11 @@ def _query_watermarks(
     barrier_state: BarrierState,
     phase_deadline: float,
     monotonic: Callable[[], float],
-) -> tuple[dict[int, tuple[int, int, float]], set[int]]:
+) -> tuple[dict[int, tuple[int, int, int, float]], set[int]]:
     """Phase 1: every partition's low watermark, end offset and LSO in three batched calls."""
     partitions = sorted(applied_position)
-    queried: dict[int, tuple[int, int, float]] = {}
+    queried: dict[int, tuple[int, int, int, float]] = {}
     remaining = phase_deadline - monotonic()
-    barrier_state.end_offsets.clear()
     if remaining > 0 and partitions:
         # Futures still unanswered at the deadline are abandoned; `request_timeout` expires
         # them well before it, so they do not overlap the watermark phase.
@@ -157,8 +157,7 @@ def _query_watermarks(
             target = _offset(targets.get(partition), phase_deadline - monotonic())
             if low is None or end is None or target is None:
                 continue
-            queried[partition] = (low, target, t_query)
-            barrier_state.end_offsets[partition] = end
+            queried[partition] = (low, end, target, t_query)
             barrier_state.low_watermarks.setdefault(partition, low)
             barrier_state.latest_targets[partition] = target
     timed_out = set(partitions) - set(queried)
@@ -179,7 +178,7 @@ def run_barrier(
     queried, timed_out = _query_watermarks(
         admin, applied_position, barrier_state, phase_deadline, monotonic
     )
-    pending = {p: target for p, (low, target, _) in queried.items() if target > low}
+    pending = {p: target for p, (low, _, target, _) in queried.items() if target > low}
     if pending:
         remaining = phase_deadline - monotonic()
         if remaining > 0:
@@ -192,9 +191,10 @@ def run_barrier(
     passed: set[int] = set()
     max_catchup_lag = max_view_behind = 0.0
     with state.condition:
-        for partition, (low, target, t_query) in queried.items():
+        for partition, (low, end, target, t_query) in queried.items():
             current = applied_position[partition]
             position = max(current, low)
+            caught_up = position >= end
             # Measured from `low` at the least: nothing below it exists to catch up on (0 for an
             # empty partition, and the real distance while a reset's placeholder is pending).
             max_catchup_lag = max(max_catchup_lag, target - position)  # starts at 0.0
@@ -203,16 +203,15 @@ def run_barrier(
                 barrier_state.collection_errors_total += 1
             else:
                 state.cut_partition(partition)
-                _stamp(barrier_state, partition, position, t_query)
+                _stamp(barrier_state, partition, position, caught_up, t_query)
                 barrier_state.bootstrapped_partitions.add(partition)
                 passed.add(partition)
-            behind = _view_behind(barrier_state, partition, position, t_query)
+            behind = _view_behind(barrier_state, partition, caught_up, t_query)
             max_view_behind = max(max_view_behind, behind)
+            barrier_state.previous_ends[partition] = (end, t_query)
         barrier_state.last_progress_ratio = bootstrap_progress_ratio(
             barrier_state, applied_position
         )
-    for partition, (_, _, t_query) in queried.items():
-        barrier_state.previous_ends[partition] = (barrier_state.end_offsets[partition], t_query)
 
     bootstrap_complete = barrier_state.bootstrapped_partitions.issuperset(applied_position)
     barrier_state.last_max_catchup_lag = max_catchup_lag

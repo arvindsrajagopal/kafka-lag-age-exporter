@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any
 
-from confluent_kafka import KafkaException, TopicPartition
+from confluent_kafka import KafkaError, KafkaException, TopicPartition
 from confluent_kafka.admin import OffsetSpec
 from conftest import BarrierAdmin
 
@@ -91,6 +91,10 @@ def err_future(exc: BaseException) -> Future[Any]:
     future: Future[Any] = Future()
     future.set_exception(exc)
     return future
+
+
+def transport_error() -> Future[Any]:
+    return err_future(KafkaException(KafkaError(KafkaError._TRANSPORT)))
 
 
 @dataclass(frozen=True)

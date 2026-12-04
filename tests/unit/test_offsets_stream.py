@@ -156,20 +156,13 @@ def test_apply_batch_counts_skipped_keys_by_reason_and_advances_position() -> No
     assert ctx.state.get("g", "t", 0) is None
 
 
-def _raw_key(group: bytes, topic: bytes, partition: int = 0) -> bytes:
-    def field(raw: bytes) -> bytes:
-        return len(raw).to_bytes(2, "big", signed=True) + raw
-
-    return (1).to_bytes(2, "big") + field(group) + field(topic) + partition.to_bytes(4, "big")
-
-
 @pytest.mark.parametrize(
     "raw_key",
     [
         pytest.param(encode_key("g", "t", 0)[:-1], id="truncated"),
         pytest.param(b"\x00", id="shorter-than-key-type"),
-        pytest.param(_raw_key(b"\xff\xfe", b"t"), id="group-not-utf8"),
-        pytest.param(_raw_key(b"g", b"\xc3\x28"), id="topic-not-utf8"),
+        pytest.param(encode_key(b"\xff\xfe", "t", 0), id="group-not-utf8"),
+        pytest.param(encode_key("g", b"\xc3\x28", 0), id="topic-not-utf8"),
     ],
 )
 def test_apply_batch_counts_a_malformed_offset_commit_key_and_advances_position(

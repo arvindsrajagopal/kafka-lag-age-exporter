@@ -51,8 +51,7 @@ def _coordinator_partition(group_id: str, partitions: int) -> int:
     return (0 if signed == -(1 << 31) else abs(signed)) % partitions
 
 
-def _offsets_partitions() -> int:
-    admin = AdminClient({"bootstrap.servers": bootstrap()})
+def _offsets_partitions(admin: AdminClient) -> int:
     metadata = admin.list_topics("__consumer_offsets", timeout=30)
     return len(metadata.topics["__consumer_offsets"].partitions)
 
@@ -121,14 +120,14 @@ class _OffsetTransactions:
         self.is_open = False
 
     def abort_if_open(self) -> None:
-        """Abort any open transaction, so a failed test never holds the partition."""
         if self.is_open:
             self.is_open = False
-            with suppress(KafkaException):
-                self.producer.abort_transaction()
+            self.producer.abort_transaction()
 
     def close(self) -> None:
-        self.abort_if_open()
+        """Abort any open transaction, so a failed test never holds the partition, and leave."""
+        with suppress(KafkaException):  # cleanup must not hide the test's own failure
+            self.abort_if_open()
         self.member.close()
 
 
@@ -188,9 +187,9 @@ def _run_until_stale(ctx: cycle.CycleContext, hidden: Key, healthy: Key) -> None
 
 
 @pytest.mark.timeout(150)
-def test_hung_transaction_makes_keys_stale_until_it_aborts(topic: str) -> None:
+def test_hung_transaction_makes_keys_stale_until_it_aborts(admin: AdminClient, topic: str) -> None:
     produce_records(topic, count=5)
-    partitions = _offsets_partitions()
+    partitions = _offsets_partitions(admin)
     txn_group = unique("hung-txn")
     p = _coordinator_partition(txn_group, partitions)
     hidden = (_group_on("hung-plain", p, partitions), topic, 0)
@@ -233,7 +232,8 @@ def _short_transactions(
             txns.commit()
     except Exception as exc:  # reported by the test after the join
         errors.append(exc)
-        txns.abort_if_open()
+        with suppress(KafkaException):
+            txns.abort_if_open()
 
 
 def _stop_load(load: threading.Thread, stop: threading.Event) -> None:
@@ -245,9 +245,11 @@ def _stop_load(load: threading.Thread, stop: threading.Event) -> None:
 
 
 @pytest.mark.timeout(150)
-def test_overlapping_short_transactions_never_make_keys_stale(topic: str) -> None:
+def test_overlapping_short_transactions_never_make_keys_stale(
+    admin: AdminClient, topic: str
+) -> None:
     produce_records(topic, count=5)
-    partitions = _offsets_partitions()
+    partitions = _offsets_partitions(admin)
     txn_group = unique("short-txn")
     p = _coordinator_partition(txn_group, partitions)
     plain = (_group_on("short-plain", p, partitions), topic, 0)
@@ -258,22 +260,23 @@ def test_overlapping_short_transactions_never_make_keys_stale(topic: str) -> Non
     stop = threading.Event()
     errors: list[Exception] = []
     load = threading.Thread(target=_short_transactions, args=(txns, stop, errors))
+    aged = 0
     try:
         with _pipeline() as ctx:
             _wait_fresh(ctx, plain, healthy)
             _assert_placement(ctx, plain, p)
             load.start()
-            aged = 0
             for _ in range(10):
                 time.sleep(INTERVAL_SECONDS)
                 result = cycle.run_cycle(ctx)
                 assert _state(result, plain) == KeyState.OK
                 assert _state(result, healthy) == KeyState.OK
                 aged += _stamp_aged(ctx, p)
-        _stop_load(load, stop)
-        assert errors == [], f"the transaction thread failed: {errors!r}"
-        # Without a transaction open at some query, this test would prove nothing.
-        assert aged >= 1
     finally:
-        _stop_load(load, stop)
-        txns.close()
+        try:
+            _stop_load(load, stop)
+        finally:
+            txns.close()
+    assert errors == [], f"the transaction thread failed: {errors!r}"
+    # Without a transaction open at some query, this test would prove nothing.
+    assert aged >= 1
