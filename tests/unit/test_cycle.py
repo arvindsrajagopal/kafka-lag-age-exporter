@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import Future
+from itertools import pairwise
+from typing import Any
 
+import pytest
 from confluent_kafka import KafkaError, KafkaException
 from conftest import BarrierAdmin
 from cycle_fakes import (
@@ -17,6 +21,7 @@ from cycle_fakes import (
 )
 
 from kafka_lag_age_exporter import cycle
+from kafka_lag_age_exporter.clock import ClockReading
 from kafka_lag_age_exporter.engine import KeyState
 from kafka_lag_age_exporter.state import StreamState
 
@@ -519,3 +524,68 @@ def test_cycle_state_record_error_is_thread_safe() -> None:
 
     assert state.collection_errors_total["metrics_endpoint"] == per_thread
     assert state.collection_errors_total["watermark"] == per_thread
+
+
+def _clocked(clock: _FakeClock) -> dict[str, Any]:
+    """Deterministic `run_cycle` clocks driven by `clock`."""
+    return {"monotonic": clock, "now": lambda: ClockReading(clock.value, 1e9 + clock.value)}
+
+
+def test_stopped_group_lag_age_grows_one_interval_per_cycle_and_never_goes_stale() -> None:
+    state = StreamState(max_group_partitions=10)
+    state.apply_commit("g", "t", 0, offset=5, coordinator_partition=0)
+    admin = FakeAdminClient({})
+    ctx = bootstrapped_ctx(FakeBarrierConsumer({0: (0, 10)}), admin, state, {0: 10})
+    clock = _FakeClock(1000.0)
+    ages: list[float] = []
+
+    for high_watermark in range(10, 16):
+        admin.answers[("t", 0)] = ok_future(high_watermark)
+        result = cycle.run_cycle(ctx, **_clocked(clock))
+        key = result.business.keys[("g", "t", 0)]
+        assert result.outcome is cycle.CycleOutcome.SUCCESS
+        assert key.state != KeyState.STALE
+        assert key.raw_backlog == high_watermark - 5
+        if key.lag_age_seconds is not None:  # the first cycle is `warmup`: one history entry
+            ages.append(key.lag_age_seconds)
+        clock.advance(15)
+
+    assert [later - earlier for earlier, later in pairwise(ages)] == [15.0] * 4
+
+
+class _SlowAdmin(FakeAdminClient):
+    """Answers like `FakeAdminClient`, but each request outlasts the collection deadline."""
+
+    clock: _FakeClock  # set per test, before the first request
+
+    def list_offsets(self, topic_partition_offsets: Any, **kwargs: Any) -> Any:
+        self.clock.advance(60)
+        return super().list_offsets(topic_partition_offsets, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("answered", "expected"),
+    [
+        ((True, True), cycle.CycleOutcome.SUCCESS),
+        ((True, False), cycle.CycleOutcome.PARTIAL),
+        ((False, False), cycle.CycleOutcome.FAILURE),
+    ],
+    ids=["all-good", "deadline-cuts-some", "deadline-cuts-all"],
+)
+def test_post_bootstrap_outcome_with_watermark_deadline_cuts(
+    answered: tuple[bool, bool], expected: cycle.CycleOutcome
+) -> None:
+    """An unanswered request is cut at the deadline: some cut is partial, all cut is failure."""
+    state = StreamState(max_group_partitions=10)
+    for partition in (0, 1):
+        state.apply_commit("g", "t", partition, offset=5, coordinator_partition=0)
+    clock = _FakeClock(1000.0)
+    answers = {("t", p): ok_future(10) if ok else Future() for p, ok in enumerate(answered)}
+    admin = _SlowAdmin(answers)
+    admin.clock = clock
+    ctx = bootstrapped_ctx(FakeBarrierConsumer({0: (0, 10)}), admin, state, {0: 10})
+
+    result = cycle.run_cycle(ctx, **_clocked(clock))
+
+    assert result.bootstrap_complete is True
+    assert result.outcome is expected
