@@ -392,7 +392,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `offsets_topic_records_processed_total` also counted partition-EOF and error events | Counts only `__consumer_offsets` records, so it reads lower |
 | Unexpected errors in a cycle had no error class | `collection_errors_total` class `internal`: one ERROR line with traceback frames, never the message |
 | Malformed offset-commit keys were not counted | They count in `decoder_errors_total` |
-| During bootstrap, expected barrier timeouts counted as failed cycles | `last_collection_outcome` is `unknown` while bootstrap replays, `collection_failures_total` does not rise (`offset_stream` errors in `collection_errors_total` still count), and `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
+| During bootstrap, expected barrier timeouts counted as failed cycles | A bootstrap cycle with only barrier timeouts reports `unknown` and does not raise `collection_failures_total`. A missing group Describe ACL, every watermark failing, or an internal error still reports `failure`. `offset_stream` errors still count. `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
 | Keys behind a transaction left open on `__consumer_offsets` could look fresh | They go `stale` once the view is older than `MAX_PAIR_SKEW_SECONDS`; new gauge `offsets_topic_max_view_behind_seconds` shows how far the view trails the log end |
 
 ## License

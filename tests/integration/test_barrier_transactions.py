@@ -222,9 +222,9 @@ def test_hung_transaction_makes_keys_stale_until_it_aborts(admin: AdminClient, t
 def _short_transactions(
     txns: _OffsetTransactions, stop: threading.Event, errors: list[Exception]
 ) -> None:
-    """Back-to-back transactions, each open for most of a cycle but closing before the next
-    cycle's query, until stopped. Each must outlast a barrier phase, or it closes before the
-    barrier evaluates the position and the stamp is fresh anyway."""
+    """Back-to-back transactions, each closing before the next cycle's query, until stopped."""
+    # Each must outlast a barrier phase, or it closes before the barrier evaluates the position
+    # and the stamp is fresh anyway.
     try:
         while not stop.is_set():
             txns.begin()

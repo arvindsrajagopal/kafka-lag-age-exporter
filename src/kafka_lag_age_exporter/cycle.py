@@ -142,9 +142,9 @@ class _KeyEvaluations:
 
 
 def _note_group_auth_errors(ctx: CycleContext, total: int) -> bool:
-    """Whether `MONITORING_GROUP_ID` ever hit a FindCoordinator auth failure (missing Describe
-    ACL). librdkafka reports it once and nothing retries it for an assign()-only consumer, so a
-    new occurrence is counted and the result stays `True` from then on."""
+    """Whether `MONITORING_GROUP_ID` ever lacked its Describe ACL (FindCoordinator auth)."""
+    # librdkafka reports it once and nothing retries it for an assign()-only consumer, so a new
+    # occurrence is counted and the result stays True from then on.
     if total > ctx.cycle_state.last_group_auth_errors_total:
         ctx.cycle_state.record_error("auth")
         ctx.cycle_state.last_group_auth_errors_total = total
@@ -199,8 +199,7 @@ def run_cycle(
     monotonic: Callable[[], float] = time.monotonic,
     now: Callable[[], ClockReading] = clock_now,
 ) -> CycleResult:
-    """Run one cycle: barrier, watermarks, history, per-key evaluation, bookkeeping (GC, reset
-    flags), aggregation. Never raises: an unhandled exception is itself a complete failure."""
+    """Run one cycle; never raises (an unhandled exception is itself a complete failure)."""
     settings = ctx.settings
     try:
         barrier = run_barrier(
