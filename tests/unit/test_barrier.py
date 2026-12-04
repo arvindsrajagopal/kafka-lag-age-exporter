@@ -451,3 +451,75 @@ def test_catchup_lag_is_the_max_over_all_partitions_measured_at_completion() -> 
     assert result.passed_partitions == frozenset({0})
     assert result.timed_out_partitions == frozenset({1})
     assert result.max_catchup_lag == 3
+
+
+def test_progress_ratio_is_zero_before_any_barrier_target_is_known() -> None:
+    state = StreamState()
+    applied_position = {0: 0, 1: 0}
+    barrier_state = barrier.BarrierState()
+
+    _run(
+        _FakeConsumer({0: (0, 10), 1: (0, 10)}, failures={0, 1}),
+        state,
+        applied_position,
+        barrier_state,
+        timeout_seconds=3.0,
+    )
+
+    assert barrier_state.last_progress_ratio == 0.0
+
+
+def test_progress_ratio_is_zero_while_only_empty_partitions_have_answered() -> None:
+    state = StreamState()
+    applied_position = {0: 5, 1: 0}
+    barrier_state = barrier.BarrierState()
+
+    result = _run(
+        _FakeConsumer({0: (5, 5), 1: (0, 10)}, failures={1}),
+        state,
+        applied_position,
+        barrier_state,
+        timeout_seconds=3.0,
+    )
+
+    assert result.bootstrap_complete is False
+    assert barrier_state.last_progress_ratio == 0.0
+
+
+def test_progress_ratio_is_the_replayed_fraction_of_the_latest_targets() -> None:
+    state = StreamState()
+    applied_position = {0: 10, 1: 5}
+    barrier_state = barrier.BarrierState()
+
+    _run(
+        _FakeConsumer({0: (0, 10), 1: (0, 30)}),
+        state,
+        applied_position,
+        barrier_state,
+        timeout_seconds=0.05,
+    )
+
+    assert barrier_state.last_progress_ratio == 15 / 40
+
+
+def test_progress_ratio_is_one_when_every_partition_is_empty() -> None:
+    state = StreamState()
+    applied_position = {0: 5, 1: 0}
+    barrier_state = barrier.BarrierState()
+
+    _run(_FakeConsumer({0: (5, 5), 1: (7, 7)}), state, applied_position, barrier_state, 3.0)
+
+    assert barrier_state.last_progress_ratio == 1.0
+
+
+def test_progress_ratio_stays_one_once_bootstrap_completes() -> None:
+    """Later targets moving ahead of the position do not lower it again."""
+    state = StreamState()
+    applied_position = {0: 10}
+    barrier_state = barrier.BarrierState()
+    _run(_FakeConsumer({0: (0, 10)}), state, applied_position, barrier_state, 3.0)
+
+    later = _run(_FakeConsumer({0: (0, 20)}), state, applied_position, barrier_state, 0.05)
+
+    assert later.timed_out_partitions == frozenset({0})
+    assert barrier_state.last_progress_ratio == 1.0

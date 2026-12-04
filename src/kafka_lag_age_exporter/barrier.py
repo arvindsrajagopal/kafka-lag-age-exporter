@@ -49,6 +49,8 @@ def bootstrap_progress_ratio(
 ) -> float:
     """Bootstrap replay progress, clamped to [0, 1], from the latest barrier targets. Call
     under the state lock (it reads `applied_position`)."""
+    if barrier_state.bootstrapped_partitions.issuperset(applied_position):
+        return 1.0
     lows = barrier_state.low_watermarks
     # `low` here is each partition's low watermark as first recorded (bootstrap progress is
     # measured from where the replay began); a position below it (an out-of-range reset's
@@ -59,8 +61,8 @@ def bootstrap_progress_ratio(
         for p, low in lows.items()
         if p in barrier_state.latest_targets
     )
-    if denominator <= 0:
-        return 1.0
+    if denominator <= 0:  # no target known yet, or only empty partitions answered so far
+        return 0.0
     return max(0.0, min(1.0, numerator / denominator))
 
 
