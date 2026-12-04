@@ -27,6 +27,8 @@ class BarrierState:
     low_watermarks: dict[int, int] = field(default_factory=dict)  # each partition's initial low
     latest_targets: dict[int, int] = field(default_factory=dict)  # latest barrier target queried
     end_offsets: dict[int, int] = field(default_factory=dict)  # this cycle's answered end offsets
+    # (end offset, query time) of the last earlier cycle that answered each partition
+    previous_ends: dict[int, tuple[int, float]] = field(default_factory=dict)
     last_max_catchup_lag: float = 0.0
     last_partitions_fresh: int = 0
     last_progress_ratio: float = 0.0  # computed per cycle so scrapes never take the state lock
@@ -65,6 +67,17 @@ def bootstrap_progress_ratio(
     if denominator <= 0:  # no target known yet, or only empty partitions answered so far
         return 0.0
     return max(0.0, min(1.0, numerator / denominator))
+
+
+def _stamp(barrier_state: BarrierState, partition: int, position: int, t_query: float) -> None:
+    """Stamp the view with the latest query time whose end offset is applied; an open
+    transaction can hold the end above the position, and then the stamp ages."""
+    if position >= barrier_state.end_offsets[partition]:
+        barrier_state.offsets_valid_as_of[partition] = t_query
+        return
+    previous = barrier_state.previous_ends.get(partition)
+    if previous is not None and position >= previous[0]:
+        barrier_state.offsets_valid_as_of[partition] = previous[1]
 
 
 def _list_offsets(
@@ -176,12 +189,14 @@ def run_barrier(
                 barrier_state.collection_errors_total += 1
                 continue
             state.cut_partition(partition)
-            barrier_state.offsets_valid_as_of[partition] = t_query
+            _stamp(barrier_state, partition, max(current, low), t_query)
             barrier_state.bootstrapped_partitions.add(partition)
             passed.add(partition)
         barrier_state.last_progress_ratio = bootstrap_progress_ratio(
             barrier_state, applied_position
         )
+    for partition, (_, _, t_query) in queried.items():
+        barrier_state.previous_ends[partition] = (barrier_state.end_offsets[partition], t_query)
 
     bootstrap_complete = barrier_state.bootstrapped_partitions.issuperset(applied_position)
     barrier_state.last_max_catchup_lag = max_catchup_lag

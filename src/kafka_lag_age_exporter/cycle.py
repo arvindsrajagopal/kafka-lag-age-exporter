@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -175,14 +175,16 @@ def _classify_outcome(
 
 
 def _split_fresh(
-    views: list[_KeyView], timed_out: frozenset[int]
+    views: list[_KeyView], timed_out: frozenset[int], stamped: Container[int]
 ) -> tuple[list[tuple[_KeyView, int]], list[_KeyView]]:
     """Keys to evaluate, each with its fresh cut's committed offset, and keys forced `stale`:
-    barrier-timed-out, decode-error, or no cut yet (admitted by the poll thread after the cut)."""
+    barrier-timed-out, never-stamped partition, decode-error, or no cut yet (admitted by the
+    poll thread after the cut)."""
     live: list[tuple[_KeyView, int]] = []
     stale: list[_KeyView] = []
     for view in views:
-        if view.cut_offset is None or view.coordinator_partition in timed_out or view.decode_error:
+        p = view.coordinator_partition
+        if view.cut_offset is None or view.decode_error or p in timed_out or p not in stamped:
             stale.append(view)
         else:
             live.append((view, view.cut_offset))
@@ -225,7 +227,9 @@ def run_cycle(
         ctx.cycle_state.groups_monitored = len({v.key[0] for v in views})
         ctx.cycle_state.group_partitions_monitored = len(views)
         ctx.cycle_state.topic_partitions_monitored = len({(v.key[1], v.key[2]) for v in views})
-        live, stale = _split_fresh(views, barrier.timed_out_partitions)
+        live, stale = _split_fresh(
+            views, barrier.timed_out_partitions, ctx.barrier_state.offsets_valid_as_of
+        )
         needed = {(v.key[1], v.key[2]) for v, _ in live}
         phase_config = WatermarkPhaseConfig.from_settings(settings)
         watermarks = collect_watermarks(

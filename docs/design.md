@@ -66,7 +66,7 @@ sequenceDiagram
 ## 2. One collection cycle
 | Step | What happens | Time limit (default) | If the limit is hit |
 |---|---|---|---|
-| 1. Catch up (the barrier) | Three batched `list_offsets()` calls find where each `__consumer_offsets` partition starts, its true end, and its stable end (the end is asked first); the scheduler waits until every commit up to the stable end is stored, then takes each key's committed offset | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` (3) | Keys on any `__consumer_offsets` partition whose query failed or that has not caught up are `stale` this cycle |
+| 1. Catch up (the barrier) | Three batched `list_offsets()` calls find where each `__consumer_offsets` partition starts, its true end, and its stable end (the end is asked first); the scheduler waits until every commit up to the stable end is stored, then takes each key's committed offset. The view is stamped with the query time once the true end is stored too (or the previous query time once that query's end is), so a transaction left open on `__consumer_offsets` ages the stamp | `OFFSETS_CATCHUP_TIMEOUT_SECONDS` (3) | Keys on any `__consumer_offsets` partition whose query failed or that has not caught up are `stale` this cycle |
 | 2. High watermarks | Each topic-partition with a key that passed step 1 is asked once (shared across groups), in batches of `WATERMARK_BATCH_SIZE` (5000), up to `MAX_WATERMARK_BATCHES_IN_FLIGHT` (8) at once; partitions that time out after `WATERMARK_REQUEST_TIMEOUT_MS` (3000) are re-sent once if a whole timeout still fits; each valid answer is added to its partition's history, and an "unknown topic" answer drops that history | `WATERMARK_COLLECTION_DEADLINE_SECONDS` (7.5, half the interval) | Partitions without a valid answer make their keys `unavailable`; later answers are ignored |
 | 3. Calculate | Backlog, lag age and state for every key, then each group's per-topic aggregate | None: no Kafka calls | — |
 | 4. Publish | The new snapshot replaces the old one in a single step | None | — |
@@ -104,7 +104,7 @@ Each key gets one state per cycle (`kafka_lag_age_state`); the first condition t
 
 | Order | Condition | State | Published |
 |---|---|---|---|
-| 1 | Barrier failed for its partition, its last commit could not be decoded, or it appeared after this cycle's barrier | `stale` | nothing |
+| 1 | Barrier failed for its partition, its partition has never had a fresh stamp (a transaction open since start-up), its last commit could not be decoded, or it appeared after this cycle's barrier | `stale` | nothing |
 | 2 | No high watermark this cycle | `unavailable` | nothing |
 | 3 | Committed offset and high watermark observed more than `MAX_PAIR_SKEW_SECONDS` apart | `stale` | nothing |
 | 4 | Committed offset ahead of the high watermark | `reset` | nothing |

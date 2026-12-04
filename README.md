@@ -356,7 +356,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Exit code 1 at start | A listener could not bind or load its TLS files; the JSON line names the settings; systemd retries |
 | Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
 | `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
-| `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers or an overloaded exporter |
+| `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers, an overloaded exporter, or a transaction left open on `__consumer_offsets` (its keys stay `stale` until it ends) |
 | Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; shard large instances |
 | `watermark_deadline_exceeded_total` rising | Batch size and in-flight settings, or shard |
