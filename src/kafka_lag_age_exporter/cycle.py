@@ -466,7 +466,8 @@ class Publisher:
                 return
             if result.outcome is not CycleOutcome.FAILURE:
                 self._business = result.business
-                self._last_success_at = result.completed_at
+                if result.outcome in (CycleOutcome.SUCCESS, CycleOutcome.PARTIAL):
+                    self._last_success_at = result.completed_at
                 self._available = any(
                     r.raw_backlog is not None for r in result.business.keys.values()
                 )

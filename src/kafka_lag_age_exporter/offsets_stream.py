@@ -86,9 +86,8 @@ def apply_batch(messages: list[Message], ctx: PollContext) -> None:
     """Apply one polled batch to state under the state lock, then notify barrier waiters."""
     with ctx.state.condition:
         for msg in messages:
-            _apply_message(msg, ctx)
-        # Partition EOF and error events are not records.
-        ctx.state.records_processed_total += sum(1 for msg in messages if msg.error() is None)
+            if _apply_message(msg, ctx):
+                ctx.state.records_processed_total += 1
         ctx.state.condition.notify_all()
 
 
@@ -99,11 +98,12 @@ def _require_int(value: int | None) -> int:
     return value
 
 
-def _apply_message(msg: Message, ctx: PollContext) -> None:
+def _apply_message(msg: Message, ctx: PollContext) -> bool:
+    """True when `msg` is a record; partition EOF and error events are not."""
     error = msg.error()
     if error is not None:
         _apply_partition_error(error, msg, ctx)
-        return
+        return False
     partition = _require_int(msg.partition())
     raw_key = msg.key()
     if raw_key is not None:
@@ -117,6 +117,7 @@ def _apply_message(msg: Message, ctx: PollContext) -> None:
             ctx.state.decoder_errors_total += 1
     next_offset = _require_int(msg.offset()) + 1
     ctx.applied_position[partition] = max(ctx.applied_position[partition], next_offset)
+    return True
 
 
 def _apply_offset_commit(

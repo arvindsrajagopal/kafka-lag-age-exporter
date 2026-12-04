@@ -419,6 +419,19 @@ def test_publisher_grace_mode_serves_old_snapshot_then_fails_closed() -> None:
     assert publisher.business_metrics_available is False
 
 
+def test_publisher_unknown_outcome_does_not_restart_the_grace_window() -> None:
+    publisher = cycle.Publisher(
+        fail_closed=False, snapshot_grace_seconds=30, collection_interval_seconds=15
+    )
+    publisher.publish(_cycle_result(cycle.CycleOutcome.SUCCESS, completed_at=100.0))
+    publisher.publish(_cycle_result(cycle.CycleOutcome.UNKNOWN, completed_at=140.0))
+
+    publisher.publish(_cycle_result(cycle.CycleOutcome.FAILURE, completed_at=150.0))
+
+    assert publisher.business_metrics_stale is False
+    assert publisher.business_metrics_available is False
+
+
 def test_publisher_partial_outcome_stays_available_with_omitted_keys() -> None:
     publisher = cycle.Publisher(
         fail_closed=True, snapshot_grace_seconds=0, collection_interval_seconds=15

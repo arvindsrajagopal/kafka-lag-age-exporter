@@ -252,7 +252,7 @@ exit code 2.
 TLS certificate or hostname verification, and properties the exporter sets itself: `group.id` (use
 `MONITORING_GROUP_ID`), `enable.auto.commit` / `auto.commit.enable`, `enable.auto.offset.store`,
 `isolation.level`, `auto.offset.reset`, `enable.partition.eof`. Any property whose name contains
-`password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is always redacted.
+`password`, `secret`, `key` (except `*.location`), `token` or `sasl.jaas.config` is redacted in logs and errors.
 
 ## Prometheus and probes
 ```yaml
@@ -368,9 +368,8 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Backlog counts transaction markers and aborted records; a long open transaction holds
   `read_committed` consumers back, so lag age keeps growing meanwhile; an idle partition whose
   group stays just below the high watermark (e.g. at a final marker) reads like a stopped group.
-- Partitions a group never committed for are not monitored.
-- Share groups (KIP-932) are not monitored: they acknowledge records individually and keep no
-  committed offsets, so there is nothing to age.
+- Partitions a group never committed for and share groups (KIP-932) are not monitored; share
+  groups acknowledge records individually and keep no committed offsets, so nothing ages.
 - Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
   phantom keys until garbage collection or a restart clears them.
 - No high availability: each restart replays `__consumer_offsets` and loses the watermark history.
@@ -378,6 +377,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
   longer after failed cycles), and by up to one `LAG_AGE_COARSE_STEP_SECONDS` step beyond the
   fine history; beyond `LAG_AGE_MAX_HISTORY_SECONDS` it is only a lower bound.
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
+- Tested capacity per instance is in [Scaling and tuning](#scaling-and-tuning).
 
 ## Upgrading from 1.0.0
 | 1.0.0 (Backlog Drain Exporter) | 2.0.0 (Kafka Lag Age Exporter) |
@@ -392,7 +392,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `offsets_topic_records_processed_total` also counted partition-EOF and error events | Counts only `__consumer_offsets` records, so it reads lower |
 | Unexpected errors in a cycle had no error class | `collection_errors_total` class `internal`: one ERROR line with traceback frames, never the message |
 | Malformed offset-commit keys were not counted | They count in `decoder_errors_total` |
-| During bootstrap, expected barrier timeouts counted as failed cycles | `last_collection_outcome` is `unknown` while bootstrap replays, `collection_failures_total` does not rise, and `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
+| During bootstrap, expected barrier timeouts counted as failed cycles | `last_collection_outcome` is `unknown` while bootstrap replays, `collection_failures_total` does not rise (`offset_stream` errors in `collection_errors_total` still count), and `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
 | Keys behind a transaction left open on `__consumer_offsets` could look fresh | They go `stale` once the view is older than `MAX_PAIR_SKEW_SECONDS`; new gauge `offsets_topic_max_view_behind_seconds` shows how far the view trails the log end |
 
 ## License

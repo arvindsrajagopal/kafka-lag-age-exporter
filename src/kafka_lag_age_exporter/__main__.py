@@ -251,7 +251,7 @@ def run_cycles(
         health.collection_duration.observe(now - tick_started_at)
         if result.outcome is CycleOutcome.FAILURE:
             health.collection_failures_total += 1
-        elif result.outcome is not CycleOutcome.UNKNOWN:
+        elif result.outcome in (CycleOutcome.SUCCESS, CycleOutcome.PARTIAL):
             health.last_success_at = now
         collection_log.observe(result, ctx, now)
         if result.bootstrap_complete and not logged_complete:

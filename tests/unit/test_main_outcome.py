@@ -105,6 +105,38 @@ def test_bootstrap_unhandled_exception_is_still_a_failure() -> None:
     assert result.outcome is CycleOutcome.FAILURE
 
 
+def _complete_failure_flags(ctx: CycleContext, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    flags: list[bool] = []
+    real = ctx.state.note_cycle_outcome
+
+    def spy(*, complete_failure: bool, **kwargs: set[tuple[str, int]]) -> object:
+        flags.append(complete_failure)
+        return real(complete_failure=complete_failure, **kwargs)
+
+    monkeypatch.setattr(ctx.state, "note_cycle_outcome", spy)
+    return flags
+
+
+def test_unknown_bootstrap_cycle_lets_an_unknown_topic_answer_count_toward_gc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _two_partition_ctx(FakeAdminClient({}), StreamState(max_group_partitions=10))
+    flags = _complete_failure_flags(ctx, monkeypatch)
+
+    assert cycle.run_cycle(ctx).outcome is CycleOutcome.UNKNOWN
+    assert flags == [False]
+
+
+def test_failure_during_bootstrap_never_counts_toward_gc(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = StreamState(max_group_partitions=10)
+    state.group_auth_errors_total = 1
+    ctx = _two_partition_ctx(FakeAdminClient({}), state)
+    flags = _complete_failure_flags(ctx, monkeypatch)
+
+    assert cycle.run_cycle(ctx).outcome is CycleOutcome.FAILURE
+    assert flags == [True]
+
+
 def _run_one_tick(
     ctx: CycleContext, monkeypatch: pytest.MonkeyPatch, fail_closed: bool = True
 ) -> tuple[main_module.ExporterHealth, cycle.Publisher]:
