@@ -117,13 +117,15 @@ def test_apply_batch_advances_applied_position_past_gaps_on_eof() -> None:
     assert applied_position == {0: 42}
 
 
-def test_apply_batch_counts_every_record_applied_or_skipped() -> None:
-    """The bootstrap log's record count comes from this counter."""
+def test_apply_batch_counts_records_but_not_eof_or_error_events() -> None:
+    """Partition EOF and error events are not records, so they are not counted."""
     applied_position = {0: 0}
     ctx = stream_context(applied_position)
     messages = [
         commit_message(partition=0, offset=5, group="g", topic="t"),
+        FakeMessage(partition=0, offset=6, key=encode_key("g", "t", 0, key_type=2), value=b"x"),
         eof_message(partition=0, offset=42),
+        FakeMessage(partition=0, offset=0, error=FakeError(KafkaError.LEADER_NOT_AVAILABLE)),
     ]
 
     offsets_stream.apply_batch(messages, ctx)

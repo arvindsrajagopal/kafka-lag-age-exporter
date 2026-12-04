@@ -87,7 +87,8 @@ def apply_batch(messages: list[Message], ctx: PollContext) -> None:
     with ctx.state.condition:
         for msg in messages:
             _apply_message(msg, ctx)
-        ctx.state.records_processed_total += len(messages)  # bootstrap log record count
+        # Partition EOF and error events are not records.
+        ctx.state.records_processed_total += sum(1 for msg in messages if msg.error() is None)
         ctx.state.condition.notify_all()
 
 
