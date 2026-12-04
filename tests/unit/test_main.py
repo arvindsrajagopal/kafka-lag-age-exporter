@@ -8,6 +8,7 @@ import logging
 import socket
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from conftest import BarrierAdmin, Tls, client_context, scrape, wait_for_port
 from kafka_lag_age_exporter import __main__ as main_module
 from kafka_lag_age_exporter.barrier import BarrierState
 from kafka_lag_age_exporter.config import Settings
-from kafka_lag_age_exporter.cycle import CycleContext, CycleState
+from kafka_lag_age_exporter.cycle import CycleContext, CycleOutcome, CycleState
 from kafka_lag_age_exporter.probes import Heartbeat, MonitoredThread
 from kafka_lag_age_exporter.state import StreamState
 from kafka_lag_age_exporter.watermarks import WatermarkCollectorState
@@ -201,13 +202,16 @@ def test_run_cycles_never_starts_a_cycle_once_stop_is_set() -> None:
     assert heartbeat.is_fresh(time.monotonic(), max_age_seconds=60.0) is False
 
 
+@pytest.mark.parametrize("outcome", [CycleOutcome.SUCCESS, CycleOutcome.PARTIAL])
 def test_run_cycles_logs_bootstrap_complete_exactly_once(
-    caplog: pytest.LogCaptureFixture,
+    outcome: CycleOutcome, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     stop = threading.Event()
     consumer = _FakeConsumer(stop_on_nth_watermark_call=1)
     consumer.stop = stop
     ctx = _ctx(consumer, _FakeAdminClient(), _settings())
+    real = main_module.run_cycle
+    monkeypatch.setattr(main_module, "run_cycle", lambda c: replace(real(c), outcome=outcome))
     publisher = main_module.build_publisher(_settings())
     health = main_module.ExporterHealth()
     heartbeat = Heartbeat()
@@ -215,9 +219,10 @@ def test_run_cycles_logs_bootstrap_complete_exactly_once(
     with caplog.at_level(logging.INFO, logger=main_module.__name__):
         main_module.run_cycles(ctx, publisher, stop, health, heartbeat)
 
-    assert publisher.last_outcome is not None
+    assert publisher.last_outcome is outcome
     complete_logs = [r for r in caplog.records if r.message == "bootstrap complete"]
     assert len(complete_logs) == 1
+    assert health.collection_failures_total == 0
     assert health.last_success_at is not None
     assert health.collection_duration.count == 1
     assert heartbeat.is_fresh(time.monotonic(), max_age_seconds=60.0) is True
@@ -252,7 +257,7 @@ def test_run_cycles_logs_progress_before_bootstrap_completes(
     with caplog.at_level(logging.INFO, logger=main_module.__name__):
         main_module.run_cycles(ctx, publisher, stop, health, heartbeat)
 
-    assert publisher.last_outcome is not None
+    assert publisher.last_outcome is CycleOutcome.FAILURE
     progress_logs = [r for r in caplog.records if r.message == "bootstrap progress"]
     assert len(progress_logs) == 1
     assert progress_logs[0].elapsed_seconds == 40.0

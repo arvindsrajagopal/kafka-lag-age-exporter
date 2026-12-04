@@ -132,6 +132,28 @@ def test_apply_batch_counts_every_record_applied_or_skipped() -> None:
     assert ctx.state.records_processed_total == 4
 
 
+def test_apply_batch_counts_skipped_keys_by_reason_and_advances_position() -> None:
+    applied_position = {0: 0, 1: 0}
+    ctx = stream_context(applied_position)
+    messages = [
+        FakeMessage(partition=0, offset=3, key=encode_key("g", "t", 0, key_type=2), value=b"x"),
+        FakeMessage(partition=0, offset=7, key=encode_key("g", "t", 0, key_type=3), value=b"x"),
+        FakeMessage(partition=1, offset=9, key=encode_key("g", "t", 0, key_type=99), value=b"x"),
+        FakeMessage(partition=1, offset=11, key=encode_key("g", "t", 0, key_type=2), value=None),
+    ]
+
+    offsets_stream.apply_batch(messages, ctx)
+
+    assert ctx.state.decoder_skipped_records_total == {
+        "group_metadata": 2,
+        "group_state": 1,
+        "unknown_key_type": 1,
+    }
+    assert applied_position == {0: 8, 1: 12}
+    assert ctx.state.decoder_errors_total == 0
+    assert ctx.state.get("g", "t", 0) is None
+
+
 def test_apply_batch_applies_group_and_topic_filters() -> None:
     applied_position = {0: 0}
     settings = stream_settings(
