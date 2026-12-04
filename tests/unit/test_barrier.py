@@ -384,6 +384,62 @@ def test_bootstrap_incomplete_while_a_partition_has_never_passed() -> None:
     assert result.bootstrap_complete is False
 
 
+def test_bootstrap_completes_on_the_cycle_the_last_partition_first_passes() -> None:
+    """A partition that passed in an earlier cycle still counts if it fails later."""
+    state = StreamState()
+    applied_position = {0: 0, 1: 0}
+    barrier_state = barrier.BarrierState()
+    watermarks = {0: (0, 0), 1: (0, 0)}
+
+    first = _run(
+        _FakeConsumer(watermarks, failures={1}), state, applied_position, barrier_state, 3.0
+    )
+    second = _run(
+        _FakeConsumer(watermarks, failures={0}), state, applied_position, barrier_state, 3.0
+    )
+
+    assert first.bootstrap_complete is False
+    assert second.passed_partitions == frozenset({1})
+    assert second.bootstrap_complete is True
+
+
+def test_a_caught_up_partition_is_stamped_with_its_query_time() -> None:
+    """The stamp is when the watermarks were queried, not when the barrier finished."""
+    clock = _FakeClock()
+    admin = _StalledBrokerAdmin(clock, stalled=set(), latest={0: 10})
+    barrier_state = barrier.BarrierState()
+
+    result = _run(admin, StreamState(), {0: 10}, barrier_state, 3.0, monotonic=clock)
+
+    assert result.passed_partitions == frozenset({0})
+    assert clock.value > 1000.0  # the answers arrived later
+    assert barrier_state.offsets_valid_as_of == {0: 1000.0}
+
+
+def test_a_later_failed_barrier_keeps_the_previous_stamp() -> None:
+    clock = _FakeClock()
+    state = StreamState()
+    applied_position = {0: 10}
+    barrier_state = barrier.BarrierState()
+    _run(_FakeConsumer({0: (0, 10)}), state, applied_position, barrier_state, 3.0, clock)
+
+    clock.advance(30.0)
+    errored = _run(
+        _FakeConsumer({0: (0, 10)}, failures={0}),
+        state,
+        applied_position,
+        barrier_state,
+        3.0,
+        clock,
+    )
+    timed_out = _run(
+        _FakeConsumer({0: (0, 20)}), state, applied_position, barrier_state, 0.05, clock
+    )
+
+    assert errored.timed_out_partitions == timed_out.timed_out_partitions == frozenset({0})
+    assert barrier_state.offsets_valid_as_of == {0: 1000.0}
+
+
 def test_catchup_lag_is_the_max_over_all_partitions_measured_at_completion() -> None:
     state = StreamState()
     applied_position = {0: 0, 1: 2}
