@@ -134,6 +134,26 @@ def test_apply_batch_counts_records_but_not_eof_or_error_events() -> None:
     assert ctx.state.records_processed_total == 4
 
 
+def test_apply_batch_wakes_waiters_for_records_applied_before_one_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    applied_position = {0: 0}
+    ctx = stream_context(applied_position)
+    notified: list[bool] = []
+    monkeypatch.setattr(ctx.state.condition, "notify_all", lambda: notified.append(True))
+    messages = [
+        commit_message(partition=0, offset=5, group="g", topic="t"),
+        FakeMessage(partition=None, offset=6, key=encode_key("g", "t", 0)),
+    ]
+
+    with pytest.raises(ValueError):
+        offsets_stream.apply_batch(messages, ctx)
+
+    assert ctx.state.records_processed_total == 1
+    assert applied_position == {0: 6}
+    assert notified == [True]
+
+
 def test_apply_batch_counts_skipped_keys_by_reason_and_advances_position() -> None:
     applied_position = {0: 0, 1: 0}
     ctx = stream_context(applied_position)

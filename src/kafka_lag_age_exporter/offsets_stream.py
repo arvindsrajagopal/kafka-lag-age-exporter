@@ -89,9 +89,9 @@ def apply_batch(messages: list[Message], ctx: PollContext) -> None:
         try:
             for msg in messages:
                 records += _apply_message(msg, ctx)
-        finally:  # a raising record still leaves the ones before it counted
+        finally:  # records applied before a raising one are still counted and their progress woken
             ctx.state.records_processed_total += records
-        ctx.state.condition.notify_all()
+            ctx.state.condition.notify_all()
 
 
 def _require_int(value: int | None) -> int:
