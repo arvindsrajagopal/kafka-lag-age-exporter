@@ -188,24 +188,111 @@ def test_a_slow_to_catch_up_partition_does_not_starve_a_later_partitions_query()
     assert result.passed_partitions == frozenset({1})
 
 
-def test_every_partition_is_queried_in_one_batched_read_committed_request_per_spec() -> None:
+class _OnlyListOffsets:
+    """Wraps a fake admin and records every attribute the barrier touches on it."""
+
+    def __init__(self, inner: BarrierAdmin) -> None:
+        self._inner = inner
+        self.touched: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        self.touched.append(name)
+        return getattr(self._inner, name)
+
+
+def test_every_partition_is_queried_in_three_batched_requests_end_before_lso() -> None:
     """Regression: serial per-partition queries queued behind the offsets consumer's long-poll
     Fetch overran the budget, and the sorted order starved the tail partitions forever, so
-    bootstrap never completed. All 50 partitions now go in two concurrent batched requests
-    (low watermark, LSO) on the AdminClient."""
+    bootstrap never completed. All 50 partitions now go in three concurrent batched requests
+    (low watermark, end offset, LSO) on the AdminClient. The end-offset request goes before the
+    LSO request: one connection's requests are served in order, so end <= LSO when no
+    transaction is open."""
     state = StreamState()
     applied_position = dict.fromkeys(range(50), 0)
     admin = BarrierAdmin(_FakeConsumer(watermarks={p: (0, 0) for p in range(50)}))
+    spy = _OnlyListOffsets(admin)
+    barrier_state = barrier.BarrierState()
+
+    result = _run(spy, state, applied_position, barrier_state, timeout_seconds=3.0)
+
+    assert set(spy.touched) == {"list_offsets"}
+    assert [partitions for partitions, _, _ in admin.requests] == [list(range(50))] * 3
+    kinds = [kind for _, kind, _ in admin.requests]
+    assert sorted(kinds) == ["earliest", "end", "lso"]
+    assert kinds.index("end") < kinds.index("lso")
+    expected_isolation = {
+        "earliest": IsolationLevel.READ_COMMITTED,
+        "lso": IsolationLevel.READ_COMMITTED,
+        "end": IsolationLevel.READ_UNCOMMITTED,
+    }
+    for _, kind, kwargs in admin.requests:
+        assert kwargs["isolation_level"] == expected_isolation[kind]
+        assert 0 < kwargs["request_timeout"] <= 1.5  # half the 3 s budget
+    assert result.passed_partitions == frozenset(range(50))
+    assert result.bootstrap_complete is True
+
+
+def test_each_partitions_end_offset_is_recorded_without_changing_the_outcome() -> None:
+    state = StreamState()
+    applied_position = {0: 10, 1: 5}
+    admin = BarrierAdmin(_FakeConsumer({0: (0, 10), 1: (5, 5)}), ends={0: 12, 1: 5})
     barrier_state = barrier.BarrierState()
 
     result = _run(admin, state, applied_position, barrier_state, timeout_seconds=3.0)
 
-    assert [partitions for partitions, _ in admin.requests] == [list(range(50))] * 2
-    for _, kwargs in admin.requests:
-        assert kwargs["isolation_level"] == IsolationLevel.READ_COMMITTED
-        assert 0 < kwargs["request_timeout"] <= 1.5  # half the 3 s budget
-    assert result.passed_partitions == frozenset(range(50))
-    assert result.bootstrap_complete is True
+    assert barrier_state.end_offsets == {0: 12, 1: 5}
+    assert barrier_state.latest_targets == {0: 10, 1: 5}
+    assert result.passed_partitions == frozenset({0, 1})
+
+
+def test_a_failed_end_offset_answer_fails_the_partition_like_a_failed_lso() -> None:
+    """No cut, the previous stamp kept, one error counted, and no end offset recorded."""
+    clock = _FakeClock()
+    state = StreamState()
+    state.apply_commit("g", "t", 0, offset=7, coordinator_partition=0)
+    applied_position = {0: 10, 1: 0}
+    consumer = _FakeConsumer({0: (0, 10), 1: (0, 0)})
+    barrier_state = barrier.BarrierState()
+    _run(BarrierAdmin(consumer), state, applied_position, barrier_state, 3.0, clock)
+    state.apply_commit("g", "t", 0, offset=9, coordinator_partition=0)
+    clock.advance(30.0)
+
+    result = _run(
+        BarrierAdmin(consumer, end_failures={0}), state, applied_position, barrier_state, 3.0, clock
+    )
+
+    assert result.timed_out_partitions == frozenset({0})
+    assert result.passed_partitions == frozenset({1})
+    assert barrier_state.collection_errors_total == 1
+    key_state = state.get("g", "t", 0)
+    assert key_state is not None
+    assert key_state.cut_offset == 7
+    assert barrier_state.offsets_valid_as_of == {0: 1000.0, 1: 1030.0}
+    assert barrier_state.end_offsets == {1: 0}
+
+
+class _EndSubmitFailsAdmin(BarrierAdmin):
+    """Raises synchronously when the end-offset request is submitted; answers the others."""
+
+    def list_offsets(self, requests: dict[Any, Any], **kwargs: Any) -> dict[Any, Future[Any]]:
+        if kwargs.get("isolation_level") == IsolationLevel.READ_UNCOMMITTED:
+            raise KafkaException("end offset request failed")
+        return super().list_offsets(requests, **kwargs)
+
+
+def test_a_failed_end_offset_submit_fails_every_partition_once() -> None:
+    state = StreamState()
+    applied_position = {0: 0, 1: 0}
+    barrier_state = barrier.BarrierState()
+    admin = _EndSubmitFailsAdmin(_FakeConsumer({0: (0, 0), 1: (0, 0)}))
+
+    result = _run(admin, state, applied_position, barrier_state, timeout_seconds=3.0)
+
+    assert result.timed_out_partitions == frozenset({0, 1})
+    assert result.passed_partitions == frozenset()
+    assert barrier_state.collection_errors_total == 2
+    assert barrier_state.end_offsets == {}
+    assert barrier_state.offsets_valid_as_of == {}
 
 
 class _SilentAdmin:

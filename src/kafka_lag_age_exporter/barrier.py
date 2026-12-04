@@ -26,6 +26,7 @@ class BarrierState:
     bootstrapped_partitions: set[int] = field(default_factory=set)
     low_watermarks: dict[int, int] = field(default_factory=dict)  # each partition's initial low
     latest_targets: dict[int, int] = field(default_factory=dict)  # latest barrier target queried
+    end_offsets: dict[int, int] = field(default_factory=dict)  # this cycle's answered end offsets
     last_max_catchup_lag: float = 0.0
     last_partitions_fresh: int = 0
     last_progress_ratio: float = 0.0  # computed per cycle so scrapes never take the state lock
@@ -67,13 +68,21 @@ def bootstrap_progress_ratio(
 
 
 def _list_offsets(
-    admin: AdminClient, partitions: list[int], spec: Any, timeout: float
+    admin: AdminClient,
+    partitions: list[int],
+    spec: Any,
+    isolation_level: IsolationLevel,
+    timeout: float,
 ) -> dict[int, Future[Any]]:
-    futures = admin.list_offsets(
-        {TopicPartition(OFFSETS_TOPIC, p): spec for p in partitions},
-        isolation_level=IsolationLevel.READ_COMMITTED,
-        request_timeout=timeout,
-    )
+    """One batched request's futures by partition; none if the request itself fails."""
+    try:
+        futures = admin.list_offsets(
+            {TopicPartition(OFFSETS_TOPIC, p): spec for p in partitions},
+            isolation_level=isolation_level,
+            request_timeout=timeout,
+        )
+    except KafkaException:
+        return {}
     return {tp.partition: future for tp, future in futures.items()}
 
 
@@ -95,12 +104,11 @@ def _query_watermarks(
     phase_deadline: float,
     monotonic: Callable[[], float],
 ) -> tuple[dict[int, tuple[int, int, float]], set[int]]:
-    """Phase 1: every partition's low watermark and LSO in two batched calls."""
+    """Phase 1: every partition's low watermark, end offset and LSO in three batched calls."""
     partitions = sorted(applied_position)
     queried: dict[int, tuple[int, int, float]] = {}
     remaining = phase_deadline - monotonic()
-    lows: dict[int, Future[Any]] = {}
-    targets: dict[int, Future[Any]] = {}
+    barrier_state.end_offsets.clear()
     if remaining > 0 and partitions:
         # Futures still unanswered at the deadline are abandoned; `request_timeout` expires
         # them well before it, so they do not overlap the watermark phase.
@@ -110,18 +118,21 @@ def _query_watermarks(
         # the request times out; with one broker stalled, a timeout of the whole budget left no
         # time for the healthy partitions' cuts. Half the budget keeps the rest for them.
         request_timeout = remaining * _REQUEST_TIMEOUT_SHARE
+        committed, uncommitted = IsolationLevel.READ_COMMITTED, IsolationLevel.READ_UNCOMMITTED
         t_query = monotonic()
-        try:
-            lows = _list_offsets(admin, partitions, earliest, request_timeout)
-            targets = _list_offsets(admin, partitions, latest, request_timeout)
-        except KafkaException:
-            lows, targets = {}, {}
+        lows = _list_offsets(admin, partitions, earliest, committed, request_timeout)
+        # A broker answers one connection's calls in order, so asking for the end offset
+        # before the LSO keeps end <= LSO on a partition with no open transaction.
+        ends = _list_offsets(admin, partitions, latest, uncommitted, request_timeout)
+        targets = _list_offsets(admin, partitions, latest, committed, request_timeout)
         for partition in partitions:
             low = _offset(lows.get(partition), phase_deadline - monotonic())
+            end = _offset(ends.get(partition), phase_deadline - monotonic())
             target = _offset(targets.get(partition), phase_deadline - monotonic())
-            if low is None or target is None:
+            if low is None or end is None or target is None:
                 continue
             queried[partition] = (low, target, t_query)
+            barrier_state.end_offsets[partition] = end
             barrier_state.low_watermarks.setdefault(partition, low)
             barrier_state.latest_targets[partition] = target
     timed_out = set(partitions) - set(queried)

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from confluent_kafka import IsolationLevel, KafkaException
 from confluent_kafka.admin import OffsetSpec
 
 _EARLIEST_SPEC = type(OffsetSpec.earliest())  # type: ignore[no-untyped-call]
@@ -87,28 +88,46 @@ class OffsetInfo:
 
 class BarrierAdmin:
     """Fake AdminClient for the barrier's `__consumer_offsets` `list_offsets()`, answered
-    from a source with `get_watermark_offsets(tp) -> (low, high)` (earliest spec -> low, else
-    high); requests for any other topic go to `app_admin` (the watermark phase). A source
-    exception fails every partition of that request, like a whole-request failure."""
+    from a source with `get_watermark_offsets(tp) -> (low, LSO)`: earliest -> low, latest
+    under READ_COMMITTED -> LSO, latest under READ_UNCOMMITTED -> `ends[p]` (default the LSO).
+    Requests for any other topic go to `app_admin` (the watermark phase). A source exception
+    fails every partition of that request; `end_failures` fail only the end-offset answers."""
 
-    def __init__(self, source: Any, app_admin: Any = None) -> None:
+    def __init__(
+        self,
+        source: Any,
+        app_admin: Any = None,
+        ends: dict[int, int] | None = None,
+        end_failures: set[int] | None = None,
+    ) -> None:
         self.source = source
         self.app_admin = app_admin
-        self.requests: list[tuple[list[int], dict[str, Any]]] = []  # (partitions, kwargs)
+        self.ends = ends or {}
+        self.end_failures = end_failures or set()
+        self.requests: list[tuple[list[int], str, dict[str, Any]]] = []  # (partitions, kind, kw)
 
     def list_offsets(self, requests: dict[Any, Any], **kwargs: Any) -> dict[Any, Future[Any]]:
         if not any(tp.topic == "__consumer_offsets" for tp in requests):
             return dict(self.app_admin.list_offsets(requests, **kwargs))
-        self.requests.append((sorted(tp.partition for tp in requests), kwargs))
+        specs = set(map(type, requests.values()))
+        if specs == {_EARLIEST_SPEC}:
+            kind = "earliest"
+        else:
+            committed = kwargs.get("isolation_level") == IsolationLevel.READ_COMMITTED
+            kind = "lso" if committed else "end"
+        self.requests.append((sorted(tp.partition for tp in requests), kind, kwargs))
         answers: dict[Any, Future[Any]] = {}
-        for tp, spec in requests.items():
+        for tp in requests:
             future: Future[Any] = Future()
             try:
-                low, high = self.source.get_watermark_offsets(tp, timeout=-1, cached=False)
+                if kind == "end" and tp.partition in self.end_failures:
+                    raise KafkaException("end offset query failed")
+                low, lso = self.source.get_watermark_offsets(tp, timeout=-1, cached=False)
             except Exception as exc:  # relayed to the caller through the future
                 future.set_exception(exc)
             else:
-                future.set_result(OffsetInfo(low if isinstance(spec, _EARLIEST_SPEC) else high))
+                answer = {"earliest": low, "lso": lso}.get(kind, self.ends.get(tp.partition, lso))
+                future.set_result(OffsetInfo(answer))
             answers[tp] = future
         return answers
 
