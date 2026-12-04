@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 LAB=$(pwd)
 ROOT=$(cd ../.. && pwd)
 COMPOSE=(docker compose -f "$LAB/docker-compose.yml")
+# A/B soak: LAB_SAME_SHARD=1 gives exporter-b shard a's groups, so both see the same load.
+if [[ "${LAB_SAME_SHARD:-0}" == 1 ]]; then COMPOSE+=(-f "$LAB/docker-compose.same-shard.yml"); fi
 API=http://127.0.0.1:18099
 GRAFANA=http://127.0.0.1:13000
 SHARDS=(a b)  # exporter-a, exporter-b: disjoint GROUP_ALLOWLISTs (docker-compose.yml)
@@ -104,6 +106,17 @@ Consumer (per group)
   consumer commits on|off <group|all> keep consuming, stop committing  [lag age grows, same as stopped]
   consumer reset <group> earliest|latest  commit offsets back/forward  [earliest: lag jumps, offset_reset_total +1 per partition]
 
+Transactions on __consumer_offsets
+  txn <group> <hold_s> [count]   back-to-back transactions committing <group>'s offsets, each held
+                               open hold_s; without count, repeats until 'txn stop'
+  txn stop                     stop a running txn loop (aborts its open transaction); Ctrl-C on
+                               './lab txn' may not stop the loop in the container: use this
+
+A/B soak (environment for 'up')
+  EXPORTER_IMAGE_A=<img> EXPORTER_IMAGE_B=<img>  each shard's image (default kafka-lag-age-exporter:dev)
+  LAB_SKIP_IMAGE=1             do not rebuild :dev from the working tree (loadgen still needs :dev)
+  LAB_SAME_SHARD=1             exporter-b gets shard a's groups (same load; 'verify' then fails)
+
 Cross-check
   describe <group>                   Kafka's own committed offsets and lag for a group (kafka-consumer-groups)
 
@@ -129,7 +142,7 @@ EOF
 cmd=${1:-help}; shift || true
 case "$cmd" in
   up)
-    (cd "$ROOT" && make -s image)
+    [[ "${LAB_SKIP_IMAGE:-0}" == 1 ]] || (cd "$ROOT" && make -s image)
     "${COMPOSE[@]}" up -d
     wait_ready
     annotate "lab up"
@@ -202,6 +215,13 @@ case "$cmd" in
           --messages "$3" --group perf-consumer --consumer.config /secrets/consumer.properties ;;
       *) die "perf producer|consumer" ;;
     esac ;;
+  txn)  # held-open offset-commit transactions, run inside the loadgen container
+    if [[ "${1:-}" == stop ]]; then
+      "${COMPOSE[@]}" exec -T loadgen python /lab/loadgen.py txn-stop; annotate "txn stop"; exit 0
+    fi
+    name_ok "${1:-}"; num_ok "${2:-}"; [[ -z "${3:-}" ]] || [[ "$3" =~ ^[0-9]+$ ]] || die "txn <group> <hold_s> [count]"
+    annotate "txn $1 hold $2 s ${3:-until stopped}"
+    "${COMPOSE[@]}" exec -T loadgen python /lab/loadgen.py txn "$@" ;;
   describe)  # Kafka's own view of a group's committed offsets and lag, to cross-check the exporter
     name_ok "${1:-}"
     tools kafka-consumer-groups --bootstrap-server "$TOOLS_BOOTSTRAP" \

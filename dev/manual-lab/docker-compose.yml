@@ -124,9 +124,10 @@ services:
   # Two shards, as the README's "Scaling and tuning" section describes: the same CLUSTER_NAME, disjoint
   # GROUP_ALLOWLISTs, and each its own MONITORING_GROUP_ID and client.id. `analytics` (shard b)
   # reads `orders`, like shard a's `orders-processor`: a split by group can share topics.
+  # EXPORTER_IMAGE_A / EXPORTER_IMAGE_B pick each shard's image (A/B comparison); default :dev.
   exporter-a:
+    image: ${EXPORTER_IMAGE_A:-kafka-lag-age-exporter:dev}
     <<: &exporter
-      image: kafka-lag-age-exporter:dev
       read_only: true
       depends_on:
         init: {condition: service_completed_successfully}
@@ -162,6 +163,7 @@ services:
 
   exporter-b:
     <<: *exporter
+    image: ${EXPORTER_IMAGE_B:-kafka-lag-age-exporter:dev}
     ports: ["127.0.0.1:19444:9443", "127.0.0.1:18081:8080"]
     environment:
       <<: *exporter-env

@@ -1,13 +1,16 @@
 """Controllable load for the manual lab: one producer thread per topic and one consumer per group
 (from topics.txt / groups.txt), driven over a small HTTP API (see ./lab). Also exposes its own
-produce/consume counters on /metrics so the dashboard can show load next to lag."""
+produce/consume counters on /metrics so the dashboard can show load next to lag.
+`loadgen.py txn <group> <hold_s> [count]` instead runs held-open offset-commit transactions."""
 
 from __future__ import annotations
 
 import json
 import os
 import random
+import signal
 import string
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -274,7 +277,85 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+TXN_ARGV = "loadgen.py\0txn\0"
+
+
+def txn_offsets(consumer: Consumer, group: str) -> list[TopicPartition]:
+    """The group's committed offsets on its lab topics (first topic in topics.txt if not in
+    groups.txt); a partition with no commit gets its current end offset."""
+    groups = {name: topics.split(",") for name, topics in read_table("/lab/groups.txt")}
+    topics = groups.get(group) or [read_table("/lab/topics.txt")[0][0]]
+    metadata = consumer.list_topics(timeout=10)
+    partitions = [TopicPartition(t, p) for t in topics for p in metadata.topics[t].partitions]
+    offsets = []
+    for tp in consumer.committed(partitions, timeout=10):
+        if tp.offset < 0:
+            tp.offset = consumer.get_watermark_offsets(tp, timeout=10, cached=False)[1]
+        offsets.append(tp)
+    return offsets
+
+
+def run_transactions(group: str, hold: float, count: int | None) -> None:
+    """Back-to-back transactions that only commit offsets for `group`, each held open for `hold`
+    seconds; aborts the open one cleanly on SIGTERM/SIGINT."""
+
+    def stop(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    # admin (super user): transactional ids and group commits need no extra lab ACLs.
+    consumer = Consumer(client_config("admin") | {"group.id": group, "enable.auto.commit": False})
+    producer = Producer(
+        client_config("admin")
+        | {"transactional.id": f"lab-txn-{group}", "transaction.timeout.ms": 900000}
+    )
+    producer.init_transactions(30)
+    done, open_txn = 0, False
+    try:
+        while count is None or done < count:
+            producer.begin_transaction()
+            open_txn = True
+            offsets = txn_offsets(consumer, group)
+            producer.send_offsets_to_transaction(offsets, consumer.consumer_group_metadata(), 30)
+            time.sleep(hold)
+            producer.commit_transaction(30)
+            open_txn = False
+            done += 1
+            print(f"txn {done}: {group}, {len(offsets)} partitions, held {hold}s, committed", flush=True)
+    except KeyboardInterrupt:
+        if open_txn:
+            try:
+                producer.abort_transaction(30)
+                print("txn: open transaction aborted", flush=True)
+            except KafkaException as exc:  # a stop right after commit: nothing left to abort
+                print(f"txn: abort skipped ({str(exc)[:120]})", flush=True)
+    finally:
+        consumer.close()
+    print(f"txn: {done} transactions committed for {group}", flush=True)
+
+
+def stop_transactions() -> None:
+    stopped = 0
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cmdline") as handle:
+                running = TXN_ARGV in handle.read()
+        except OSError:
+            continue
+        if running and int(pid) != os.getpid():
+            os.kill(int(pid), signal.SIGTERM)
+            stopped += 1
+    print(f"txn: stopped {stopped} running transaction loop(s)")
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["txn"]:
+        group, hold, *count = sys.argv[2:]
+        run_transactions(group, float(hold), int(count[0]) if count else None)
+        return
+    if sys.argv[1:] == ["txn-stop"]:
+        stop_transactions()
+        return
     producer = Producer(client_config("producer") | {"linger.ms": 20})
     for topic, _partitions, rate in read_table("/lab/topics.txt"):
         PRODUCERS[topic] = ProducerWorker(producer, topic, float(rate))

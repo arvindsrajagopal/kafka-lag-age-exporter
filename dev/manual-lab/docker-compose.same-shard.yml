@@ -1,0 +1,6 @@
+# Added by ./lab when LAB_SAME_SHARD=1: exporter-b monitors shard a's groups, so both exporters
+# see the same load (A/B soak). The list must match exporter-a's GROUP_ALLOWLIST in docker-compose.yml.
+services:
+  exporter-b:
+    environment:
+      GROUP_ALLOWLIST: orders-processor,payments-service,inventory-sync

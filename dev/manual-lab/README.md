@@ -86,5 +86,18 @@ Principals come from the certificate CN: `exporter` (only the ACLs in the README
 `./lab describe <group>` shows Kafka's own committed offsets and lag for a group, to cross-check
 what the dashboard reports.
 
+## A/B soak and transactions
+
+| Setting / command | Effect |
+|---|---|
+| `EXPORTER_IMAGE_A=<img> EXPORTER_IMAGE_B=<img> ./lab up` | each shard runs its own image (default `kafka-lag-age-exporter:dev`) |
+| `LAB_SKIP_IMAGE=1 ./lab up` | skip rebuilding `:dev` from the working tree (the load generator still runs `:dev`, so it must exist) |
+| `LAB_SAME_SHARD=1 ./lab up` | `exporter-b` monitors shard a's groups, so both see identical load (adds `docker-compose.same-shard.yml`; keep it set for every `./lab` command; `./lab verify` then fails by design) |
+| `./lab txn <group> <hold_s> [count]` | inside the load generator (same mTLS client config, `admin` principal): back-to-back transactions that commit `<group>`'s current offsets, each held open `hold_s` with a 15 min transaction timeout; without `count`, runs until stopped |
+| `./lab txn stop` | stops a running loop; its open transaction is aborted (Ctrl-C on `./lab txn` may not stop the loop in the container) |
+
+A live group keeps committing during the hold, so a transaction can land slightly older offsets;
+run `./lab consumer commits off <group>` first if that matters.
+
 After changing exporter code, `make image && docker compose -f dev/manual-lab/docker-compose.yml
 up -d exporter-a exporter-b` puts the new build into the running lab.
