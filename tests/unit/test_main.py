@@ -75,12 +75,9 @@ class _FakeClusterMetadata:
 
 
 class _FakeConsumer:
-    """A single-partition monitoring consumer that never yields records.
-
-    `stop_on_nth_watermark_call`, together with `.stop`, simulates a SIGTERM arriving mid-cycle:
-    it sets the stop event as a side effect of the Nth `get_watermark_offsets()` call (the 1st is
-    startup assignment, later ones are barrier queries), rather than requiring a real signal.
-    """
+    """A single-partition consumer that never yields records. `stop_on_nth_watermark_call` with
+    `.stop` simulates a mid-cycle SIGTERM: the Nth `get_watermark_offsets()` call (the 1st is
+    startup assignment, later ones barrier queries) sets the stop event."""
 
     def __init__(self, stop_on_nth_watermark_call: int | None = None) -> None:
         self._stop_on = stop_on_nth_watermark_call
@@ -104,6 +101,9 @@ class _FakeConsumer:
 
     def consume(self, num_messages: int, timeout: float) -> list[Any]:
         return []
+
+    def position(self, partitions: list[TopicPartition]) -> list[TopicPartition]:
+        return partitions
 
     def close(self) -> None:
         self.closed = True

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from confluent_kafka import KafkaError, TopicPartition
+from confluent_kafka import OFFSET_INVALID, KafkaError, TopicPartition
 
 from kafka_lag_age_exporter import offsets_stream
 from kafka_lag_age_exporter.config import Settings
@@ -24,8 +24,11 @@ class FakeClusterMetadata:
 
 
 class FakeConsumer:
-    def __init__(self, watermarks: dict[int, tuple[int, int]]) -> None:
+    def __init__(
+        self, watermarks: dict[int, tuple[int, int]], positions: dict[int, int] | None = None
+    ) -> None:
         self._watermarks = watermarks
+        self.positions = positions if positions is not None else {}
         self.list_topics_calls: list[tuple[str | None, float]] = []
         self.assigned: list[TopicPartition] | None = None
         self.subscribe_called = False
@@ -43,6 +46,13 @@ class FakeConsumer:
     ) -> tuple[int, int]:
         assert cached is False
         return self._watermarks[partition.partition]
+
+    def position(self, partitions: list[TopicPartition]) -> list[TopicPartition]:
+        """The local fetch position; an unset one reads as librdkafka's invalid offset."""
+        return [
+            TopicPartition(tp.topic, tp.partition, self.positions.get(tp.partition, OFFSET_INVALID))
+            for tp in partitions
+        ]
 
     def subscribe(self, *args: Any, **kwargs: Any) -> None:
         self.subscribe_called = True
@@ -185,7 +195,7 @@ def stream_context(
     settings: Settings = DEFAULT_SETTINGS,
 ) -> offsets_stream.PollContext:
     return offsets_stream.PollContext(
-        consumer=consumer,  # type: ignore[arg-type]
+        consumer=consumer if consumer is not None else FakeConsumer(watermarks={}),  # type: ignore[arg-type]
         state=offsets_stream.StreamState(),
         applied_position=applied_position,
         settings=settings,

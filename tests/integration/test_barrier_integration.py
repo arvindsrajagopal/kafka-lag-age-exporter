@@ -94,9 +94,7 @@ def _running_stream() -> Iterator[_Stream]:
         settings=_settings(monitor_group),
     )
     stop = threading.Event()
-    thread = threading.Thread(
-        target=offsets_stream.run, args=(ctx, stop), kwargs={"poll_timeout": 1.0}
-    )
+    thread = threading.Thread(target=offsets_stream.run, args=(ctx, stop))
     thread.start()
     try:
         yield _Stream(ctx, AdminClient(dict(admin_properties)))

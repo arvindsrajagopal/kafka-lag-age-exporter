@@ -397,6 +397,9 @@ class _FakeStreamConsumer:
     def commit(self, *args: object, **kwargs: object) -> None:
         self.commit_calls += 1
 
+    def position(self, partitions: list[TopicPartition]) -> list[TopicPartition]:
+        return partitions
+
 
 _commit_messages = st.builds(
     _FakeMessage,

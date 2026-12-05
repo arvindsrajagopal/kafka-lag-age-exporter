@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from confluent_kafka import (
     OFFSET_BEGINNING,
@@ -21,6 +21,9 @@ from kafka_lag_age_exporter.config import Settings
 from kafka_lag_age_exporter.state import StreamState
 
 OFFSETS_TOPIC = "__consumer_offsets"
+# Short so each batch, with its partition EOF events and position lift, is applied promptly
+# rather than held while consume() waits to fill the batch.
+POLL_TIMEOUT_SECONDS = 0.1
 
 
 def create_consumer(properties: dict[str, str]) -> Consumer:
@@ -63,6 +66,7 @@ class PollContext:
     state: StreamState
     applied_position: dict[int, int]
     settings: Settings
+    replay_pending: set[int] = field(default_factory=set)
 
 
 def _passes(
@@ -89,9 +93,43 @@ def apply_batch(messages: list[Message], ctx: PollContext) -> None:
         try:
             for msg in messages:
                 records += _apply_message(msg, ctx)
+            _lift_to_consumer_positions(ctx)
         finally:  # records applied before a raising one are still counted and their progress woken
             ctx.state.records_processed_total += records
             ctx.state.condition.notify_all()
+
+
+def lift_after_empty_pass(ctx: PollContext) -> None:
+    """Apply the position lift for a pass that delivered nothing; wake waiters only on a rise."""
+    with ctx.state.condition:
+        if _lift_to_consumer_positions(ctx):
+            ctx.state.condition.notify_all()
+
+
+def _lift_to_consumer_positions(ctx: PollContext) -> bool:
+    """Raise partitions not pending a reset replay to the consumer position; True if any rose."""
+    # Under read_committed the consumer position already moves past commit markers, which take
+    # an offset but are never delivered, so a partition ending in one is not left one short until
+    # a later EOF. Every assigned partition is checked because a marker is often fetched on its
+    # own; a pending replay's position may still be the pre-reset one; a failed lookup is retried
+    # on the next pass.
+    partitions = [
+        TopicPartition(OFFSETS_TOPIC, partition)
+        for partition in ctx.applied_position
+        if partition not in ctx.replay_pending
+    ]
+    if not partitions:
+        return False
+    try:
+        positions = ctx.consumer.position(partitions)
+    except KafkaException:
+        return False
+    rose = False
+    for tp in positions:
+        if tp.offset >= 0 and tp.offset > ctx.applied_position[tp.partition]:
+            ctx.applied_position[tp.partition] = tp.offset
+            rose = True
+    return rose
 
 
 def _require_int(value: int | None) -> int:
@@ -118,6 +156,7 @@ def _apply_message(msg: Message, ctx: PollContext) -> bool:
         else:
             # A malformed key names no group-partition, so there is no key state to mark.
             ctx.state.decoder_errors_total += 1
+    ctx.replay_pending.discard(partition)
     next_offset = _require_int(msg.offset()) + 1
     ctx.applied_position[partition] = max(ctx.applied_position[partition], next_offset)
     return True
@@ -157,6 +196,7 @@ def _apply_partition_error(error: KafkaError, msg: Message, ctx: PollContext) ->
     partition = _require_int(msg.partition())
     if error.code() == KafkaError._PARTITION_EOF:
         offset = _require_int(msg.offset())
+        ctx.replay_pending.discard(partition)
         ctx.applied_position[partition] = max(ctx.applied_position[partition], offset)
         return
     if error.code() == KafkaError._AUTO_OFFSET_RESET:
@@ -171,6 +211,7 @@ def _apply_partition_error(error: KafkaError, msg: Message, ctx: PollContext) ->
         # partition passes at once.
         ctx.state.clear_coordinator_partition(partition)
         ctx.applied_position[partition] = 0
+        ctx.replay_pending.add(partition)
         return
     # Any other partition error (e.g. a leader reassignment in progress) is retried
     # transparently by librdkafka; continue without touching state or position.
@@ -179,11 +220,11 @@ def _apply_partition_error(error: KafkaError, msg: Message, ctx: PollContext) ->
 def run(
     ctx: PollContext,
     stop: threading.Event,
-    poll_timeout: float = 1.0,
+    poll_timeout: float = POLL_TIMEOUT_SECONDS,
     batch_size: int = 500,
     on_iteration: Callable[[], None] | None = None,
 ) -> None:
-    """Poll the `-offsets` consumer until `stop` is set, applying each batch to state.
+    """Poll the `-offsets` consumer until `stop` is set, applying each pass to state.
 
     `on_iteration`, when given, is called once per loop pass regardless of whether any messages
     arrived — the poll thread's liveness heartbeat.
@@ -192,5 +233,7 @@ def run(
         messages = ctx.consumer.consume(num_messages=batch_size, timeout=poll_timeout)
         if messages:
             apply_batch(messages, ctx)
+        else:
+            lift_after_empty_pass(ctx)
         if on_iteration is not None:
             on_iteration()

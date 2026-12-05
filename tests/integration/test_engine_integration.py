@@ -102,7 +102,6 @@ def _running_cycles(settings: Settings) -> Iterator[cycle.CycleContext]:
             offsets_stream.PollContext(consumer, ctx.state, ctx.applied_position, settings),
             poll_stop,
         ),
-        kwargs={"poll_timeout": 1.0},
     )
     poll_thread.start()
     try:

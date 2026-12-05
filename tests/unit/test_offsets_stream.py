@@ -17,6 +17,7 @@ from stream_fakes import (
     commit_message,
     encode_key,
     eof_message,
+    reset_message,
     stream_context,
     stream_settings,
 )
@@ -370,8 +371,9 @@ def test_run_stops_when_stop_event_is_set() -> None:
     applied_position = {0: 0}
     stop = threading.Event()
 
-    class _StoppingConsumer:
+    class _StoppingConsumer(FakeConsumer):
         def __init__(self) -> None:
+            super().__init__(watermarks={})
             self.consume_calls = 0
 
         def consume(self, num_messages: int, timeout: float) -> list[FakeMessage]:
@@ -394,8 +396,9 @@ def test_run_calls_on_iteration_every_pass_whether_or_not_messages_arrived() -> 
     stop = threading.Event()
     iterations = 0
 
-    class _EmptyThenStoppingConsumer:
+    class _EmptyThenStoppingConsumer(FakeConsumer):
         def __init__(self) -> None:
+            super().__init__(watermarks={})
             self.consume_calls = 0
 
         def consume(self, num_messages: int, timeout: float) -> list[FakeMessage]:
@@ -415,3 +418,154 @@ def test_run_calls_on_iteration_every_pass_whether_or_not_messages_arrived() -> 
 
     assert consumer.consume_calls == 3
     assert iterations == 3
+
+
+def test_apply_batch_lifts_the_position_past_a_trailing_commit_marker() -> None:
+    """The undelivered marker at offset 8 does not leave the partition one offset short."""
+    applied_position = {0: 0, 1: 3}
+    consumer = FakeConsumer(watermarks={}, positions={0: 9})
+    ctx = stream_context(applied_position, consumer=consumer)
+
+    offsets_stream.apply_batch([commit_message(partition=0, offset=7, group="g", topic="t")], ctx)
+
+    assert applied_position == {0: 9, 1: 3}  # partition 1's unset (invalid) position is ignored
+
+
+def test_apply_batch_never_lowers_the_position_from_the_consumer() -> None:
+    applied_position = {0: 12}
+    ctx = stream_context(applied_position, consumer=FakeConsumer(watermarks={}, positions={0: 5}))
+
+    offsets_stream.apply_batch([eof_message(partition=0, offset=12)], ctx)
+
+    assert applied_position == {0: 12}
+
+
+@pytest.mark.parametrize("invalid", [-1, -1001])
+def test_apply_batch_ignores_a_negative_consumer_position(invalid: int) -> None:
+    applied_position = {0: 4}
+    consumer = FakeConsumer(watermarks={}, positions={0: invalid})
+    ctx = stream_context(applied_position, consumer=consumer)
+
+    offsets_stream.apply_batch([commit_message(partition=0, offset=4, group="g", topic="t")], ctx)
+
+    assert applied_position == {0: 5}
+
+
+def test_a_pending_reset_replay_is_not_lifted_by_the_stale_consumer_position() -> None:
+    """The stale position (50) cannot undo a reset until the replay delivers a record or EOF."""
+    applied_position = {0: 50, 1: 50}
+    consumer = FakeConsumer(watermarks={}, positions={0: 50, 1: 50})
+    ctx = stream_context(applied_position, consumer=consumer)
+
+    offsets_stream.apply_batch([reset_message(0)], ctx)
+    assert applied_position == {0: 0, 1: 50}
+
+    offsets_stream.apply_batch([commit_message(partition=1, offset=50, group="g", topic="t")], ctx)
+    assert applied_position == {0: 0, 1: 51}  # still pending after another partition's batch
+
+    consumer.positions[0] = 4
+    offsets_stream.apply_batch([commit_message(partition=0, offset=2, group="g", topic="t")], ctx)
+    assert applied_position[0] == 4  # the replay began, so the fresh position counts
+
+
+def test_the_poll_timeout_is_short() -> None:
+    """A long consume() batching wait would hold an applied batch and its EOF events."""
+    assert offsets_stream.POLL_TIMEOUT_SECONDS <= 0.1
+    seen: list[float] = []
+    stop = threading.Event()
+
+    class _OnePassConsumer(FakeConsumer):
+        def consume(self, num_messages: int, timeout: float) -> list[FakeMessage]:
+            seen.append(timeout)
+            stop.set()
+            return []
+
+    offsets_stream.run(stream_context({0: 0}, consumer=_OnePassConsumer(watermarks={})), stop)
+
+    assert seen == [offsets_stream.POLL_TIMEOUT_SECONDS]
+
+
+class _CountingCondition(threading.Condition):
+    def __init__(self) -> None:
+        super().__init__()
+        self.notifies = 0
+
+    def notify_all(self) -> None:
+        self.notifies += 1
+        super().notify_all()
+
+
+class _EmptyPassConsumer(FakeConsumer):
+    """Delivers nothing for `passes` passes, then stops the loop."""
+
+    def __init__(self, positions: dict[int, int], stop: threading.Event, passes: int = 1) -> None:
+        super().__init__(watermarks={}, positions=positions)
+        self._stop = stop
+        self._passes = passes
+
+    def consume(self, num_messages: int, timeout: float) -> list[FakeMessage]:
+        self._passes -= 1
+        if self._passes <= 0:
+            self._stop.set()
+        return []
+
+
+def test_an_empty_pass_lifts_past_a_marker_fetched_on_its_own_and_wakes_waiters() -> None:
+    """The marker usually arrives in a fetch of its own, after the transaction's records."""
+    applied_position = {0: 8, 1: 3}
+    stop = threading.Event()
+    ctx = stream_context(applied_position, consumer=_EmptyPassConsumer({0: 9, 1: 3}, stop))
+    condition = _CountingCondition()
+    ctx.state.condition = condition
+
+    offsets_stream.run(ctx, stop)
+
+    assert applied_position == {0: 9, 1: 3}
+    assert condition.notifies == 1
+
+
+def test_an_empty_pass_with_no_position_change_does_not_wake_waiters() -> None:
+    applied_position = {0: 9, 1: 3}
+    stop = threading.Event()
+    consumer = _EmptyPassConsumer({0: 9, 1: -1001}, stop, passes=3)
+    ctx = stream_context(applied_position, consumer=consumer)
+    condition = _CountingCondition()
+    ctx.state.condition = condition
+
+    offsets_stream.run(ctx, stop)
+
+    assert applied_position == {0: 9, 1: 3}
+    assert condition.notifies == 0
+
+
+def test_an_eof_ends_a_pending_reset_replay_so_a_later_pass_lifts_again() -> None:
+    applied_position = {0: 50}
+    stop = threading.Event()
+    consumer = _EmptyPassConsumer({0: 50}, stop)
+    ctx = stream_context(applied_position, consumer=consumer)
+
+    offsets_stream.apply_batch([reset_message(0)], ctx)
+    offsets_stream.lift_after_empty_pass(ctx)
+    assert applied_position == {0: 0}  # the stale position is ignored while pending
+
+    consumer.positions[0] = 0
+    offsets_stream.apply_batch([eof_message(partition=0, offset=0)], ctx)  # empty after reset
+    assert ctx.replay_pending == set()
+
+    consumer.positions[0] = 6
+    offsets_stream.run(ctx, stop)
+    assert applied_position == {0: 6}
+
+
+def test_a_failed_position_lookup_skips_the_lift_without_stopping_the_loop() -> None:
+    applied_position = {0: 2}
+    stop = threading.Event()
+
+    class _FailingPositionConsumer(_EmptyPassConsumer):
+        def position(self, partitions: list[TopicPartition]) -> list[TopicPartition]:
+            raise KafkaException(KafkaError(KafkaError._STATE))
+
+    consumer = _FailingPositionConsumer({0: 9}, stop, passes=2)
+    offsets_stream.run(stream_context(applied_position, consumer=consumer), stop)
+
+    assert applied_position == {0: 2}

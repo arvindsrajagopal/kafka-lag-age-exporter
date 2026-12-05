@@ -237,7 +237,6 @@ def running_pipeline(
             offsets_stream.PollContext(consumer, ctx.state, ctx.applied_position, settings_),
             poll_stop,
         ),
-        kwargs={"poll_timeout": 1.0},
     )
     poll_thread.start()
     try:

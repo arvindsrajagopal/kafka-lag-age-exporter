@@ -87,9 +87,7 @@ def _running_stream() -> Iterator[offsets_stream.PollContext]:
         settings=_settings(monitor_group),
     )
     stop = threading.Event()
-    thread = threading.Thread(
-        target=offsets_stream.run, args=(ctx, stop), kwargs={"poll_timeout": 1.0}
-    )
+    thread = threading.Thread(target=offsets_stream.run, args=(ctx, stop))
     thread.start()
     try:
         yield ctx
