@@ -26,8 +26,8 @@ query against live data.
 |---|---|---|
 | Data source | any Prometheus data source | |
 | Exporter | `instance` label of `kafka_lag_age_exporter_ready` | shows Prometheus's scrape-target address (host:port); works during startup. On a shared Grafana, relabel `instance` in the scrape config if addresses should not be shown |
-| Cluster | `cluster` label (`CLUSTER_NAME` on the exporter) | filled once lag metrics are published (after bootstrap) |
-| Consumer group, Topic | labels of `kafka_lag_age_topic_offset_lag` | same; "All" matches every value, including groups that appear later |
+| Cluster | `cluster` label of `kafka_lag_age_state` (`CLUSTER_NAME` on the exporter) | filled once lag metrics are published (after bootstrap) |
+| Consumer group, Topic | labels of `kafka_lag_age_state` (one series per partition) | same; a topic stays listed while a partition has no value. "All" matches every value, including groups that appear later |
 
 With several exporters or clusters, pick one Cluster: legends show group / topic only.
 
@@ -79,7 +79,8 @@ Reading values:
 - **Over-time charts** (lag age and lag) all draw 2 px lines without points, at most one point
   per minute, with a legend table on the right sorted by last value. Each picks its worst 20
   once for the whole time range, so it never shows more than 20 group/topics or partitions; one
-  whose value turns "at least" continues as a second, dashed line ("(partial)": a second line).
+  whose value turns "at least" continues as a second, dashed line; a line that gains or loses
+  the "(partial)" mark also continues as a second line.
 - **A missing value is never zero.**
   - Lag age is omitted while a partition is stale, unavailable or reset, and on a lagging
     partition's first observation (warmup); a caught-up partition always shows 0.

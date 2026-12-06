@@ -329,11 +329,45 @@ def test_group_topic_lag_age_panels_keep_a_topic_with_a_missing_partition_visibl
         (target,) = panel["targets"]
         expr = target["expr"]
         assert _PAIR_AGE in expr and "kafka_lag_age_topic_" not in expr, panel["title"]
-        assert "kafka_lag_age_state{" in expr and 'state!="ok"} == 1' in expr, panel["title"]
-        assert '"partial", " (partial)"' in expr, panel["title"]
+        assert 'state!="ok"} * 2) or (kafka_lag_age_state{' in expr, panel["title"]
+        assert '"partial", " (partial)", "flags", "[23]"' in expr, panel["title"]
         assert "max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{" in expr
         assert target["legendFormat"].endswith("{{partial}}{{bound}}"), panel["title"]
         assert "'(partial)'" in panel["description"], panel["title"]
+
+
+def test_group_topic_marks_join_once_so_the_lag_age_aggregate_runs_once() -> None:
+    """Stacked `or` fallbacks repeated the partition aggregate per mark; one join carries both."""
+    by_type = {p["type"]: p for p in _group_topic_panels("kafka_lag_age_seconds")}
+    gauge = by_type["bargauge"]["targets"][0]["expr"]
+    chart = by_type["timeseries"]["targets"][0]["expr"]
+
+    assert gauge.count("kafka_lag_age_seconds{") == 1
+    assert chart.count(_PAIR_AGE) == 1
+    assert chart.count("max_over_time(kafka_lag_age_seconds{") == 1
+    for expr in (gauge, chart):
+        assert expr.count("group_left(partial, bound)") == 1 and " or on(" not in expr
+        assert expr.count("kafka_lag_age_capped{") == 1
+    assert "right now" in by_type["bargauge"]["description"]
+    assert "at that time" in by_type["timeseries"]["description"]
+    assert "right now" not in _generator().PARTIAL_TREND_NOTE
+
+
+def test_selectors_list_every_partition_key_and_cascade() -> None:
+    """The group/topic selectors read the per-partition state series, which every key has, so a
+    topic whose partition has no value (or whose topic aggregate is missing) stays selectable."""
+    variables = {v["name"]: v for v in _committed()["templating"]["list"]}
+    sel = 'kafka_lag_age_state{instance=~"$instance"'
+
+    assert variables["cluster"]["definition"] == f"label_values({sel}}}, cluster)"
+    assert variables["group"]["definition"] == (
+        f'label_values({sel},cluster=~"$cluster"}}, consumer_group)'
+    )
+    assert variables["topic"]["definition"] == (
+        f'label_values({sel},cluster=~"$cluster",consumer_group=~"$group"}}, topic)'
+    )
+    for name in ("cluster", "group", "topic"):
+        assert variables[name]["query"]["query"] == variables[name]["definition"]
 
 
 def test_group_topic_backlog_keeps_the_strict_topic_metric() -> None:

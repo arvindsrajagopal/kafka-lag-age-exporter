@@ -56,9 +56,11 @@ GAP_NOTE = (" A missing lag age is never zero: it is omitted while a partition i
             "caught-up partition always shows 0. After an exporter restart, a group that was "
             "already behind shows '(at least)' values that grow until the exporter's history "
             "reaches back to when it fell behind. See Exporter internals.")
-PARTIAL_NOTE = (" '(partial)' after a name: some of the group/topic's partitions have no lag age "
-                "right now, so this is the worst of the others; a group/topic with none is not "
-                "shown (see Untrusted partitions under Exporter internals).")
+_PARTIAL_TEXT = (" '(partial)' after a name: some of the group/topic's partitions {when}, "
+                 "so this is the worst of the others; a group/topic with none is not "
+                 "shown (see Untrusted partitions under Exporter internals).")
+PARTIAL_NOTE = _PARTIAL_TEXT.format(when="have no lag age right now")
+PARTIAL_TREND_NOTE = _PARTIAL_TEXT.format(when="had no lag age at that time")
 LAG_GAP_NOTE = (" A missing backlog is never zero: it is omitted while a partition is stale or "
                 "unavailable, or its committed offset is ahead of the high watermark (reset); a "
                 "group/topic is omitted when any of its partitions is. Backlog is shown during "
@@ -183,15 +185,22 @@ def pair_worst(metric: str) -> str:
 
 
 # A group/topic with some partitions not ok (so without a lag age) is "(partial)": the strict
-# topic series would drop it entirely, hiding the topics in trouble.
-PARTIAL = f'count by ({PAIR_KEY}) (kafka_lag_age_state{{{SEL},state!="ok"}} == 1)'
+# topic series would drop it entirely, hiding the topics in trouble. Each partition counts 2 when
+# not ok and 0 when ok (it has exactly one state series); "(at least)" adds 1 when any partition
+# is capped, as the exporter's own topic aggregate flags it.
+_FLAGS = (f'max by ({PAIR_KEY}) ((kafka_lag_age_state{{{SEL},state!="ok"}} * 2) or '
+          f'(kafka_lag_age_state{{{SEL},state="ok"}} * 0)) + on({PAIR_KEY}) '
+          f'{pair_worst(selected("kafka_lag_age_capped"))}')
+# count_values turns the 0-3 flag into a label, which label_replace maps to the two name marks;
+# one join then carries them, so the heavy lag-age aggregate is evaluated only once per query.
+_MARKS = ('label_replace(label_replace(count_values by ({by}) ("flags", {flags}), '
+          '"bound", " (at least)", "flags", "[13]"), "partial", " (partial)", "flags", "[23]")')
+PAIR_MARKS = _MARKS.format(by=PAIR_KEY, flags=_FLAGS)
 
 
 def pair_marked(series: str) -> str:
-    """Group/topic lag age marked "(partial)" from the state series and "(at least)" from the
-    partition flags, as the exporter's own topic aggregate would flag it."""
-    partial = labelled(series, PARTIAL, PAIR_KEY, "partial", " (partial)")
-    return marked(partial, pair_worst(selected("kafka_lag_age_capped")), PAIR_KEY)
+    """Group/topic lag age with its "(partial)" and "(at least)" marks as labels."""
+    return f"({series}) * on({PAIR_KEY}) group_left(partial, bound) {PAIR_MARKS}"
 
 
 AT_LEAST_DASHED = {"matcher": {"id": "byRegexp", "options": r".*\(at least\)$"}, "properties": [
@@ -259,7 +268,7 @@ AGE = "kafka_lag_age_seconds"
 lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
               pair_marked(top_over_range(pair_worst(selected(AGE)), pair_worst(worst(AGE)),
                                          PAIR_KEY)),
-              (8, 1, 16, 10), "Lag age per group/topic." + PARTIAL_NOTE,
+              (8, 1, 16, 10), "Lag age per group/topic." + PARTIAL_TREND_NOTE,
               PAIR_LEGEND + "{{partial}}")
 TOPIC_LAG = "kafka_lag_age_topic_offset_lag"
 trend(f"Offset lag per group/topic (worst {TOP})",
@@ -445,11 +454,11 @@ dashboard = {
          "refresh": 1, "current": {}, "hide": 0, "includeAll": False, "multi": False},
         variable("instance", "Exporter", "label_values(kafka_lag_age_exporter_ready, instance)"),
         variable("cluster", "Cluster",
-                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance"}, cluster)'),
+                 'label_values(kafka_lag_age_state{instance=~"$instance"}, cluster)'),
         variable("group", "Consumer group",
-                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance",cluster=~"$cluster"}, consumer_group)'),
+                 'label_values(kafka_lag_age_state{instance=~"$instance",cluster=~"$cluster"}, consumer_group)'),
         variable("topic", "Topic",
-                 'label_values(kafka_lag_age_topic_offset_lag{instance=~"$instance",cluster=~"$cluster",'
+                 'label_values(kafka_lag_age_state{instance=~"$instance",cluster=~"$cluster",'
                  'consumer_group=~"$group"}, topic)'),
     ]},
     "panels": panels,

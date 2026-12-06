@@ -127,10 +127,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+          "query": "label_values(kafka_lag_age_state{instance=~\"$instance\"}, cluster)",
           "refId": "cluster"
         },
-        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\"}, cluster)",
+        "definition": "label_values(kafka_lag_age_state{instance=~\"$instance\"}, cluster)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -151,10 +151,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+          "query": "label_values(kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
           "refId": "group"
         },
-        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
+        "definition": "label_values(kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\"}, consumer_group)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -175,10 +175,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+          "query": "label_values(kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
           "refId": "topic"
         },
-        "definition": "label_values(kafka_lag_age_topic_offset_lag{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
+        "definition": "label_values(kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\"}, topic)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -228,7 +228,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sort_desc((label_replace(((label_replace((topk(20, max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))) and on(cluster, instance, consumer_group, topic) (count by (cluster, instance, consumer_group, topic) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)), \"partial\", \" (partial)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (topk(20, max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))))) and on(cluster, instance, consumer_group, topic) (max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) ((label_replace((topk(20, max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))) and on(cluster, instance, consumer_group, topic) (count by (cluster, instance, consumer_group, topic) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)), \"partial\", \" (partial)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (topk(20, max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})))))))",
+          "expr": "sort_desc((topk(20, max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}))) * on(cluster, instance, consumer_group, topic) group_left(partial, bound) label_replace(label_replace(count_values by (cluster, instance, consumer_group, topic) (\"flags\", max by (cluster, instance, consumer_group, topic) ((kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} * 2) or (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state=\"ok\"} * 0)) + on(cluster, instance, consumer_group, topic) max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})), \"bound\", \" (at least)\", \"flags\", \"[13]\"), \"partial\", \" (partial)\", \"flags\", \"[23]\"))",
           "legendFormat": "{{consumer_group}} / {{topic}}{{partial}}{{bound}}",
           "instant": true
         }
@@ -292,7 +292,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Lag age per group/topic (worst 20; grey zone = healthy)",
-      "description": "Lag age per group/topic. '(partial)' after a name: some of the group/topic's partitions have no lag age right now, so this is the worst of the others; a group/topic with none is not shown (see Untrusted partitions under Exporter internals). A line climbing out of the grey zone has been behind for a while. Under 1 min (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 1 min, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. See Exporter internals. Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
+      "description": "Lag age per group/topic. '(partial)' after a name: some of the group/topic's partitions had no lag age at that time, so this is the worst of the others; a group/topic with none is not shown (see Untrusted partitions under Exporter internals). A line climbing out of the grey zone has been behind for a while. Under 1 min (green; the grey zone on charts): healthy, caught up or a cycle or two behind (lag age reads in steps of the collection interval and errs high). Yellow from 1 min, orange from 15 min, red from 1 h. '(at least)' after a name: the exporter's history does not reach back far enough (after a restart, or at LAG_AGE_MAX_HISTORY_SECONDS), so the true age may be higher; such lines are dashed on charts. A missing lag age is never zero: it is omitted while a partition is stale, unavailable or reset, and on a lagging partition's first observation (warmup); a caught-up partition always shows 0. After an exporter restart, a group that was already behind shows '(at least)' values that grow until the exporter's history reaches back to when it fell behind. See Exporter internals. Shows the 20 with the highest peak in the selected time range; narrow with the filters at the top to see others.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -310,7 +310,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "(label_replace(((label_replace((max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) and on(cluster, instance, consumer_group, topic) topk(20, max by (cluster, instance, consumer_group, topic) (max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end())))) and on(cluster, instance, consumer_group, topic) (count by (cluster, instance, consumer_group, topic) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)), \"partial\", \" (partial)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) and on(cluster, instance, consumer_group, topic) topk(20, max by (cluster, instance, consumer_group, topic) (max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end())))))) and on(cluster, instance, consumer_group, topic) (max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) == 1), \"bound\", \" (at least)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) ((label_replace((max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) and on(cluster, instance, consumer_group, topic) topk(20, max by (cluster, instance, consumer_group, topic) (max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end())))) and on(cluster, instance, consumer_group, topic) (count by (cluster, instance, consumer_group, topic) (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} == 1)), \"partial\", \" (partial)\", \"\", \"\") or on(cluster, instance, consumer_group, topic) (max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) and on(cluster, instance, consumer_group, topic) topk(20, max by (cluster, instance, consumer_group, topic) (max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end())))))))",
+          "expr": "(max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}) and on(cluster, instance, consumer_group, topic) topk(20, max by (cluster, instance, consumer_group, topic) (max_over_time(kafka_lag_age_seconds{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"}[$__range] @ end())))) * on(cluster, instance, consumer_group, topic) group_left(partial, bound) label_replace(label_replace(count_values by (cluster, instance, consumer_group, topic) (\"flags\", max by (cluster, instance, consumer_group, topic) ((kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state!=\"ok\"} * 2) or (kafka_lag_age_state{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\",state=\"ok\"} * 0)) + on(cluster, instance, consumer_group, topic) max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{instance=~\"$instance\",cluster=~\"$cluster\",consumer_group=~\"$group\",topic=~\"$topic\"})), \"bound\", \" (at least)\", \"flags\", \"[13]\"), \"partial\", \" (partial)\", \"flags\", \"[23]\")",
           "legendFormat": "{{consumer_group}} / {{topic}}{{partial}}{{bound}}"
         }
       ],
