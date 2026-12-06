@@ -313,7 +313,7 @@ Exporter health (`kafka_lag_age_exporter_`): `up`, `ready`, `bootstrap_complete`
 see its ERROR line with traceback frames; any class may rise several times per cycle, even a
 successful one), `watermark_deadline_exceeded_total`, `state_capacity_rejected_total`,
 `watermark_history_entries`, `build_info` and more, each with a HELP line in `/metrics`.
-Dashboard: [`deploy/grafana/`](deploy/grafana/README.md).
+Dashboard: [`deploy/grafana/`](deploy/grafana/README.md); alert rules: [`deploy/prometheus/`](deploy/prometheus/README.md).
 
 ## Scaling and tuning
 Tested per instance with 1.0.0, before the lag-age history, on a local 3-broker CP 8.3 bench at

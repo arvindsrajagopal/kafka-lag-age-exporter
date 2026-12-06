@@ -1,0 +1,76 @@
+# Example Prometheus alert rules for kafka-lag-age-exporter. Thresholds and durations are
+# starting points: tune them to your service levels (see README.md in this directory).
+groups:
+  - name: kafka-lag-age
+    rules:
+      - alert: KafkaLagAgeExporterDown
+        expr: up{job="kafka-lag-age-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lag age exporter {{ $labels.instance }} cannot be scraped"
+          description: "Prometheus has failed to scrape the exporter for 5 minutes: no lag age is being measured. Check the process, the network path and the scrape mTLS certificates."
+
+      - alert: KafkaLagAgeExporterNotReady
+        expr: kafka_lag_age_exporter_ready == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lag age exporter {{ $labels.instance }} not ready"
+          description: "The exporter has not been ready for 15 minutes: replay of __consumer_offsets is not finishing, or cycles fail or run late. Check bootstrap_progress_ratio, last_collection_outcome and the collection degraded log line."
+
+      - alert: KafkaLagAgeCollectionFailing
+        expr: kafka_lag_age_exporter_last_collection_outcome{outcome="failure"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lag age collection failing on {{ $labels.instance }}"
+          description: "Every collection cycle for 5 minutes was a complete failure: no lag age values are published. collection_errors_total by error_class names the cause (auth, connectivity, internal)."
+
+      - alert: KafkaLagAgeBusinessMetricsUnavailable
+        expr: kafka_lag_age_exporter_business_metrics_available == 0 or kafka_lag_age_exporter_business_metrics_stale == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lag age values missing or stale on {{ $labels.instance }}"
+          description: "For 10 minutes the exporter has published no lag age snapshot, or only a stale one kept by SNAPSHOT_GRACE_SECONDS. Lag age alerts cannot fire meanwhile."
+
+      - alert: KafkaLagAgeHigh
+        expr: max by (cluster, consumer_group, topic) (kafka_lag_age_seconds) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.consumer_group }} on {{ $labels.topic }} is {{ $value | humanizeDuration }} behind"
+          description: "The oldest unconsumed data of a partition of {{ $labels.topic }} for group {{ $labels.consumer_group }} (cluster {{ $labels.cluster }}) has been waiting more than 15 minutes. After an exporter restart the value is a lower bound, so this fires late by up to the threshold."
+
+      - alert: KafkaLagAgeKeysNotOk
+        expr: count by (cluster, instance, consumer_group, topic) (kafka_lag_age_state{state!="ok"} unless on (instance) (kafka_lag_age_exporter_last_collection_outcome{outcome="failure"} == 1 or kafka_lag_age_exporter_business_metrics_available == 0)) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.consumer_group }} on {{ $labels.topic }} has partitions without a lag age"
+          description: "{{ $value }} partitions of {{ $labels.topic }} for group {{ $labels.consumer_group }} (cluster {{ $labels.cluster }}) have been stale, unavailable, reset or warmup for 15 minutes, so their lag age is not measured and KafkaLagAgeHigh cannot fire for them. collection_errors_total by error_class shows why. Suppressed while the same exporter has a complete failure or no snapshot, which other alerts report."
+
+      - alert: KafkaLagAgeStateCapacityExceeded
+        expr: kafka_lag_age_exporter_state_capacity_exceeded == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lag age exporter {{ $labels.instance }} at its group-partition capacity"
+          description: "New group-partitions are rejected and not monitored (state_capacity_rejected_total). Raise MAX_GROUP_PARTITIONS or shard the instance."
+
+      - alert: KafkaLagAgeOffsetsViewBehind
+        expr: kafka_lag_age_exporter_offsets_topic_max_view_behind_seconds > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Committed-offset view on {{ $labels.instance }} trails __consumer_offsets"
+          description: "For 10 minutes the exporter's committed-offset view has been more than 5 minutes behind the log end, usually a transaction left open on __consumer_offsets. Affected keys read stale. Near one collection interval is normal while transactions keep opening."
