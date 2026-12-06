@@ -11,6 +11,7 @@ the repository root, in the namespace you choose (`NAMESPACE`).
 | `deployment.yaml` | One exporter instance: non-root, read-only root filesystem, probes, resources |
 | `service.yaml` | In-cluster address for scraping and probing |
 | `servicemonitor.yaml` | Optional: Prometheus Operator scrape over mTLS |
+| `prometheusrule.yaml` | Optional: the alert rules of `deploy/prometheus/rules.yml` for the Prometheus Operator |
 
 You need `kubectl`, Docker, `make`, `git` and `openssl` (see "Requirements" in the top-level README).
 
@@ -88,6 +89,7 @@ Edit `deploy/k8s/configmap.yaml` (at least `CLUSTER_NAME` and `KAFKA_BOOTSTRAP_S
 kubectl -n NAMESPACE apply -f deploy/k8s/serviceaccount.yaml -f deploy/k8s/configmap.yaml \
   -f deploy/k8s/deployment.yaml -f deploy/k8s/service.yaml
 kubectl -n NAMESPACE apply -f deploy/k8s/servicemonitor.yaml   # only with the Prometheus Operator
+kubectl -n NAMESPACE apply -f deploy/k8s/prometheusrule.yaml   # only with the Prometheus Operator
 kubectl -n NAMESPACE rollout status deploy/kafka-lag-age-exporter
 kubectl -n NAMESPACE get pods -l app.kubernetes.io/name=kafka-lag-age-exporter   # READY 1/1
 ```
