@@ -307,6 +307,59 @@ def test_the_partition_table_marks_at_least_values() -> None:
     assert properties["custom.width"] >= 90  # the header is not clipped
 
 
+_PAIR_AGE = "max by (cluster, instance, consumer_group, topic) (kafka_lag_age_seconds{"
+
+
+def _group_topic_panels(metric: str) -> list[dict[str, Any]]:
+    return [
+        p
+        for p in _all_panels(_committed()["panels"])
+        if "group/topic" in p["title"] or p["type"] == "bargauge"
+        if any(metric in t["expr"] for t in p["targets"])
+    ]
+
+
+def test_group_topic_lag_age_panels_keep_a_topic_with_a_missing_partition_visible() -> None:
+    """The strict topic series disappears when any partition has no value; the worst partition
+    that has one is shown instead, and the state series marks the group/topic "(partial)"."""
+    panels = _group_topic_panels("kafka_lag_age_seconds")
+
+    assert sorted(p["type"] for p in panels) == ["bargauge", "timeseries"]
+    for panel in panels:
+        (target,) = panel["targets"]
+        expr = target["expr"]
+        assert _PAIR_AGE in expr and "kafka_lag_age_topic_" not in expr, panel["title"]
+        assert "kafka_lag_age_state{" in expr and 'state!="ok"} == 1' in expr, panel["title"]
+        assert '"partial", " (partial)"' in expr, panel["title"]
+        assert "max by (cluster, instance, consumer_group, topic) (kafka_lag_age_capped{" in expr
+        assert target["legendFormat"].endswith("{{partial}}{{bound}}"), panel["title"]
+        assert "'(partial)'" in panel["description"], panel["title"]
+
+
+def test_group_topic_backlog_keeps_the_strict_topic_metric() -> None:
+    (panel,) = _group_topic_panels("kafka_lag_age_topic_offset_lag")
+
+    expr = panel["targets"][0]["expr"]
+    assert "max by" not in expr and "kafka_lag_age_state" not in expr
+    assert "is omitted when any of its partitions is" in panel["description"]
+
+
+def test_error_list_names_what_each_class_counts() -> None:
+    """A list, not a table: a three-column table overflowed Grafana's 400 px description tooltip."""
+    generator = _generator()
+    rows = {
+        line.removeprefix("- **").partition("**")[0]: line
+        for line in generator.ERROR_ACTIONS.splitlines()
+        if line.startswith("- **")
+    }
+
+    assert set(rows) == set(metrics._ERROR_CLASSES)
+    assert "|" not in generator.ERROR_ACTIONS
+    assert "setting or Kafka property" in rows["config"]
+    assert "the previously loaded certificate stays in use" in rows["metrics_endpoint"]
+    assert "scrape" not in rows["metrics_endpoint"]
+
+
 def test_operator_guide_describes_the_dashboard_as_built() -> None:
     guide = " ".join((_GRAFANA / "README.md").read_text(encoding="utf-8").split())
 
@@ -318,6 +371,7 @@ def test_operator_guide_describes_the_dashboard_as_built() -> None:
         "one symlog axis",
         "2 px lines without points, at most one point per minute",
         "worst 20 once for the whole time range",
+        'marked "(partial)" when some do not',
     ):
         assert phrase in guide, phrase
     assert "per time step" not in guide

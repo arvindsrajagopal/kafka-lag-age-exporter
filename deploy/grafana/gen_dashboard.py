@@ -55,8 +55,10 @@ GAP_NOTE = (" A missing lag age is never zero: it is omitted while a partition i
             "unavailable or reset, and on a lagging partition's first observation (warmup); a "
             "caught-up partition always shows 0. After an exporter restart, a group that was "
             "already behind shows '(at least)' values that grow until the exporter's history "
-            "reaches back to when it fell behind. A "
-            "group/topic is omitted when any of its partitions is. See Exporter internals.")
+            "reaches back to when it fell behind. See Exporter internals.")
+PARTIAL_NOTE = (" '(partial)' after a name: some of the group/topic's partitions have no lag age "
+                "right now, so this is the worst of the others; a group/topic with none is not "
+                "shown (see Untrusted partitions under Exporter internals).")
 LAG_GAP_NOTE = (" A missing backlog is never zero: it is omitted while a partition is stale or "
                 "unavailable, or its committed offset is ahead of the high watermark (reset); a "
                 "group/topic is omitted when any of its partitions is. Backlog is shown during "
@@ -164,11 +166,32 @@ def selected(metric: str) -> str:
     return f"{metric}{{{SEL}}}"
 
 
+def labelled(series: str, where: str, by: str, label: str, text: str) -> str:
+    """`series` with `label` set to `text` on the series that `where` has a match for."""
+    flagged = f'label_replace(({series}) and on({by}) ({where}), "{label}", "{text}", "", "")'
+    return f"({flagged} or on({by}) ({series}))"
+
+
 def marked(series: str, capped: str, by: str) -> str:
     """`series` with a `bound` label of " (at least)" on the values `capped` flags as lower bounds."""
-    lower = f"{capped}{{{SEL}}} == 1"
-    flagged = f'label_replace(({series}) and on({by}) ({lower}), "bound", " (at least)", "", "")'
-    return f"({flagged} or on({by}) ({series}))"
+    return labelled(series, f"{capped} == 1", by, "bound", " (at least)")
+
+
+def pair_worst(metric: str) -> str:
+    """Each group/topic's worst partition among those that have a value."""
+    return f"max by ({PAIR_KEY}) ({metric})"
+
+
+# A group/topic with some partitions not ok (so without a lag age) is "(partial)": the strict
+# topic series would drop it entirely, hiding the topics in trouble.
+PARTIAL = f'count by ({PAIR_KEY}) (kafka_lag_age_state{{{SEL},state!="ok"}} == 1)'
+
+
+def pair_marked(series: str) -> str:
+    """Group/topic lag age marked "(partial)" from the state series and "(at least)" from the
+    partition flags, as the exporter's own topic aggregate would flag it."""
+    partial = labelled(series, PARTIAL, PAIR_KEY, "partial", " (partial)")
+    return marked(partial, pair_worst(selected("kafka_lag_age_capped")), PAIR_KEY)
 
 
 AT_LEAST_DASHED = {"matcher": {"id": "byRegexp", "options": r".*\(at least\)$"}, "properties": [
@@ -189,29 +212,26 @@ def top_over_range(series: str, ranking: str, by: str) -> str:
 TOP_NOTE = f" Shows the worst {TOP}; narrow with the filters at the top to see others."
 PEAK_NOTE = (f" Shows the {TOP} with the highest peak in the selected time range; narrow with the "
              "filters at the top to see others.")
-ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute at a 15 s scrape interval), by type.
+ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute at a 15 s scrape interval), by type, and what to do.
 
-| Type | Meaning | What to do |
-|---|---|---|
-| offset_stream | Fell behind reading consumer positions (\\_\\_consumer_offsets) | A few right after a restart or broker failover: ignore. Persistent: check exporter CPU and network, or raise OFFSETS_CATCHUP_TIMEOUT_SECONDS; see the untrusted-partitions table |
-| watermark | Could not read topic end offsets in time | Check broker health; at large scale shard the instance (Scaling and tuning in the README), or raise WATERMARK_COLLECTION_DEADLINE_SECONDS or COLLECTION_INTERVAL_SECONDS |
-| connectivity | Cannot reach Kafka, or a request timed out | Check network, brokers, KAFKA_BOOTSTRAP_SERVERS. Occasional bursts on a large instance are timed-out watermark batches: see Scaling and tuning in the README |
-| auth | TLS, SASL or permission failure | Check certificates or credentials and the exporter's required ACLs |
-| config | Invalid setting | The exporter log names the setting |
-| calculation | Positions and topic ends read too far apart (over MAX_PAIR_SKEW_SECONDS); those partitions marked untrusted | Usually follows slow cycles; check the freshness chart |
-| metrics_endpoint | A /metrics scrape or certificate reload failed | Check Prometheus's client certificate and certificate rotation |
-| internal | An unexpected error inside a collection cycle (a bug); that cycle failed | Find the exporter's ERROR line with its traceback frames and report it |"""
+- **offset_stream**: fell behind reading consumer positions (\\_\\_consumer_offsets). A few right after a restart or broker failover: ignore. Persistent: check exporter CPU and network, or raise OFFSETS_CATCHUP_TIMEOUT_SECONDS; see the untrusted-partitions table.
+- **watermark**: could not read topic end offsets in time. Check broker health; at large scale shard the instance (Scaling and tuning in the README), or raise WATERMARK_COLLECTION_DEADLINE_SECONDS or COLLECTION_INTERVAL_SECONDS.
+- **connectivity**: cannot reach Kafka, or a request timed out. Check network, brokers, KAFKA_BOOTSTRAP_SERVERS. Occasional bursts on a large instance are timed-out watermark batches: see Scaling and tuning in the README.
+- **auth**: TLS, SASL or permission failure. Check certificates or credentials and the exporter's required ACLs.
+- **config**: invalid setting or Kafka property. The exporter log names the setting or Kafka property.
+- **calculation**: positions and topic ends read too far apart (over MAX_PAIR_SKEW_SECONDS); those partitions are marked untrusted. Usually follows slow cycles; check the freshness chart.
+- **metrics_endpoint**: certificate reload failed; the previously loaded certificate stays in use. Check the metrics TLS certificate files and their rotation.
+- **internal**: an unexpected error inside a collection cycle (a bug); that cycle failed. Find the exporter's ERROR line with its traceback frames and report it."""
 
 # 1. Lag age: the answer -----------------------------------------------------------------------
 row("Lag age", 0)
 p = panel("bargauge", f"Current lag age (worst {TOP})",
-          [{"expr": "sort_desc({})".format(marked(
-              f"topk({TOP}, {selected('kafka_lag_age_topic_seconds')})",
-              "kafka_lag_age_topic_capped", PAIR_KEY)),
-            "legendFormat": PAIR_LEGEND + "{{bound}}", "instant": True}],
+          [{"expr": "sort_desc({})".format(pair_marked(
+              f"topk({TOP}, {pair_worst(selected('kafka_lag_age_seconds'))})")),
+            "legendFormat": PAIR_LEGEND + "{{partial}}{{bound}}", "instant": True}],
           (0, 1, 8, 10), unit="s",
           description="How long each group/topic's worst partition has been behind its topic's "
-                      "end, right now." + VALUE_NOTE + GAP_NOTE + TOP_NOTE)
+                      "end, right now." + VALUE_NOTE + PARTIAL_NOTE + GAP_NOTE + TOP_NOTE)
 p["fieldConfig"]["defaults"].update({"thresholds": LAG_AGE_THRESHOLDS,
                                      "color": {"mode": "thresholds"}, "min": 0, "max": HOUR})
 # Bars top out at 1 h (the red threshold) so one hours-old row cannot shrink every other bar to
@@ -226,9 +246,8 @@ p["options"] = {"orientation": "horizontal", "displayMode": "basic", "showUnfill
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}}
 
 
-def lag_age_trend(title: str, metric: str, capped: str, by: str, pos: Pos, description: str,
-                  legend: str, into: list[Json] | None = None) -> Json:
-    drawn = marked(top_over_range(selected(metric), worst(metric), by), capped, by)
+def lag_age_trend(title: str, drawn: str, pos: Pos, description: str, legend: str,
+                  into: list[Json] | None = None) -> Json:
     p = trend(title, drawn, pos, "s",
               description + " A line climbing out of the grey zone has been behind for a while."
               + VALUE_NOTE + GAP_NOTE + PEAK_NOTE, legend + "{{bound}}", into, **LAG_AGE_CHART)
@@ -236,10 +255,12 @@ def lag_age_trend(title: str, metric: str, capped: str, by: str, pos: Pos, descr
     return p
 
 
+AGE = "kafka_lag_age_seconds"
 lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
-              "kafka_lag_age_topic_seconds",
-              "kafka_lag_age_topic_capped", PAIR_KEY, (8, 1, 16, 10),
-              "Lag age per group/topic.", PAIR_LEGEND)
+              pair_marked(top_over_range(pair_worst(selected(AGE)), pair_worst(worst(AGE)),
+                                         PAIR_KEY)),
+              (8, 1, 16, 10), "Lag age per group/topic." + PARTIAL_NOTE,
+              PAIR_LEGEND + "{{partial}}")
 TOPIC_LAG = "kafka_lag_age_topic_offset_lag"
 trend(f"Offset lag per group/topic (worst {TOP})",
       top_over_range(f"{TOPIC_LAG}{{{SEL}}}", worst(TOPIC_LAG), PAIR_KEY),
@@ -252,7 +273,8 @@ trend(f"Offset lag per group/topic (worst {TOP})",
 # 2. Per partition (collapsed) -----------------------------------------------------------------
 inner = row("Per partition (drill down)", 19, collapsed=True)
 lag_age_trend(f"Lag age per partition (worst {TOP}; grey zone = healthy)",
-              "kafka_lag_age_seconds", "kafka_lag_age_capped", KEY,
+              marked(top_over_range(selected(AGE), worst(AGE), KEY),
+                     selected("kafka_lag_age_capped"), KEY),
               (0, 20, 12, 9), "Per-partition lag age.",
               "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
 KEY_LAG = "kafka_lag_age_offset_lag"

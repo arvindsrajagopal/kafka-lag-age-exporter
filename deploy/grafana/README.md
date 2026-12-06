@@ -79,13 +79,15 @@ Reading values:
 - **Over-time charts** (lag age and lag) all draw 2 px lines without points, at most one point
   per minute, with a legend table on the right sorted by last value. Each picks its worst 20
   once for the whole time range, so it never shows more than 20 group/topics or partitions; one
-  whose value turns "at least" continues as a second, dashed line.
+  whose value turns "at least" continues as a second, dashed line ("(partial)": a second line).
 - **A missing value is never zero.**
   - Lag age is omitted while a partition is stale, unavailable or reset, and on a lagging
     partition's first observation (warmup); a caught-up partition always shows 0.
   - Backlog is omitted only while a partition is stale or unavailable, or its committed offset
     is ahead of the high watermark (reset); it is shown during warmup.
-  - A group/topic is omitted when any of its partitions is. The full rules:
+  - Group/topic backlog is omitted when any of its partitions is. Group/topic lag age is the
+    worst partition that has a value, marked "(partial)" when some do not (from
+    `kafka_lag_age_state`), so a topic in trouble stays visible. The full rules:
     [How the exporter works](../../docs/design.md#4-per-partition-states), section 4.
 - **Untrusted partitions** reads "Not known yet" until bootstrap completes, since there is no
   per-partition state before then.
