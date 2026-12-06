@@ -297,11 +297,14 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 
 A missing value is never zero: `stale`, `unavailable` and `reset` (committed offset ahead of the
 high watermark) publish neither backlog nor lag age; `warmup`, a lagging key on its partition's
-first observation, publishes backlog only. A topic's lag age is missing if any partition's is.
-Lag age reads in steps of one collection interval: 0 when caught up, about one interval (15 s)
-a few records behind a busy partition. Set alert thresholds well above the interval, and treat a
-capped value as at least that old. After a restart, caught-up keys read 0 at once; lagging keys
-are `warmup` for one cycle, then read "at least" values that grow as the history rebuilds.
+first observation, publishes backlog only. A topic's lag age is published only when every partition
+has one: alert per topic on `max by (consumer_group, topic)(kafka_lag_age_seconds)`, and on missing
+values via `kafka_lag_age_state{state!="ok"}`. Lag age reads in steps of one interval: 0 when caught
+up, about one (15 s) a few records behind a busy partition. Set alert thresholds well above it.
+After a restart, caught-up keys read 0 at once; lagging keys are `warmup` for one cycle, then lower
+bounds that grow as the history rebuilds, so threshold alerts fire late by up to the threshold. The
+health gauge `offsets_topic_max_view_behind_seconds` sits near one interval while transactions on
+`__consumer_offsets` stay open: alert only well above `MAX_PAIR_SKEW_SECONDS`, never on `> 0`.
 
 Exporter health (`kafka_lag_age_exporter_`): `up`, `ready`, `bootstrap_complete`,
 `bootstrap_progress_ratio`, `business_metrics_available`/`_stale`, `last_collection_outcome{outcome}`,
@@ -368,14 +371,11 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 - Backlog counts transaction markers and aborted records; a long open transaction holds
   `read_committed` consumers back, so lag age keeps growing meanwhile; an idle partition whose
   group stays just below the high watermark (e.g. at a final marker) reads like a stopped group.
-- Partitions a group never committed for and share groups (KIP-932) are not monitored; share
-  groups acknowledge records individually and keep no committed offsets, so nothing ages.
-- Down longer than the broker's `delete.retention.ms`, the exporter can miss tombstones and keep
-  phantom keys until garbage collection or a restart clears them.
+- Partitions a group never committed for and share groups (KIP-932: no committed offsets) are not monitored.
+- Down longer than `delete.retention.ms`, missed tombstones leave phantom keys until garbage collection or a restart.
 - No high availability: each restart replays `__consumer_offsets` and loses the watermark history.
 - Lag age reads high by up to the gap between watermark observations (one interval normally,
-  longer after failed cycles), and by up to one `LAG_AGE_COARSE_STEP_SECONDS` step beyond the
-  fine history; beyond `LAG_AGE_MAX_HISTORY_SECONDS` it is only a lower bound.
+  longer after failed cycles); older values by one coarse step, and beyond the max history only "at least".
 - OAUTHBEARER/OIDC passes through to librdkafka but has no integration test.
 - Tested capacity per instance is in [Scaling and tuning](#scaling-and-tuning).
 
@@ -392,7 +392,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | `offsets_topic_records_processed_total` also counted partition-EOF and error events | Counts only `__consumer_offsets` records, so it reads lower |
 | Unexpected errors in a cycle had no error class | `collection_errors_total` class `internal`: one ERROR line with traceback frames, never the message |
 | Malformed offset-commit keys were not counted | They count in `decoder_errors_total` |
-| During bootstrap, expected barrier timeouts counted as failed cycles | A bootstrap cycle with only barrier timeouts reports `unknown` and does not raise `collection_failures_total`. A missing group Describe ACL, every watermark failing, or an internal error still reports `failure`. `offset_stream` errors still count. `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
+| During bootstrap, expected barrier timeouts counted as failed cycles | A bootstrap cycle reports `unknown` and does not raise `collection_failures_total`; a missing group Describe ACL, every watermark failing, or an internal error reports `failure` instead. `offset_stream` errors still count in `collection_errors_total`. `last_successful_collection_timestamp_seconds` appears only after a `success` or `partial` cycle; `bootstrap_progress_ratio` reads 0 until the first barrier answer and stays 1 once complete |
 | Keys behind a transaction left open on `__consumer_offsets` could look fresh | They go `stale` once the view is older than `MAX_PAIR_SKEW_SECONDS`; new gauge `offsets_topic_max_view_behind_seconds` shows how far the view trails the log end |
 
 ## License
