@@ -99,5 +99,6 @@ Reading values:
   `FAIL_CLOSED=true` (default). With `FAIL_CLOSED=false` the last snapshot stays published for
   up to `SNAPSHOT_GRACE_SECONDS` after a failure.
 - Panels show the worst 20 (the table the worst 100) so large clusters stay fast; use the
-  filters to see others.
+  filters to see others. Long ranges with every group selected on a large instance can exceed
+  Prometheus's per-query sample limit (`--query.max-samples`): narrow the filters or the range.
   Lag age is aggregated with `max`/`topk`: a group/topic is as far behind as its worst partition.
