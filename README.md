@@ -298,7 +298,7 @@ Per key (labels `cluster`, `consumer_group`, `topic`, `partition`) and per group
 A missing value is never zero: `stale`, `unavailable` and `reset` (committed offset ahead of the
 high watermark) publish neither backlog nor lag age; `warmup`, a lagging key on its partition's
 first observation, publishes backlog only. A topic's lag age is published only when every partition
-has one: alert per topic on `max by (consumer_group, topic)(kafka_lag_age_seconds)`, and on missing
+has one: alert per topic on `max by (cluster, consumer_group, topic)(kafka_lag_age_seconds)`, and on missing
 values via `kafka_lag_age_state{state!="ok"}`. Lag age reads in steps of one interval: 0 when caught
 up, about one (15 s) a few records behind a busy partition. Set alert thresholds well above it.
 After a restart, caught-up keys read 0 at once; lagging keys are `warmup` for one cycle, then lower

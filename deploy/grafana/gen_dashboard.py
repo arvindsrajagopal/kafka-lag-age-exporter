@@ -168,15 +168,14 @@ def selected(metric: str) -> str:
     return f"{metric}{{{SEL}}}"
 
 
-def labelled(series: str, where: str, by: str, label: str, text: str) -> str:
-    """`series` with `label` set to `text` on the series that `where` has a match for."""
-    flagged = f'label_replace(({series}) and on({by}) ({where}), "{label}", "{text}", "", "")'
-    return f"({flagged} or on({by}) ({series}))"
+AGE = "kafka_lag_age_seconds"
 
 
 def marked(series: str, capped: str, by: str) -> str:
     """`series` with a `bound` label of " (at least)" on the values `capped` flags as lower bounds."""
-    return labelled(series, f"{capped} == 1", by, "bound", " (at least)")
+    flagged = (f'label_replace(({series}) and on({by}) ({capped} == 1), '
+               '"bound", " (at least)", "", "")')
+    return f"({flagged} or on({by}) ({series}))"
 
 
 def pair_worst(metric: str) -> str:
@@ -237,7 +236,7 @@ ERROR_ACTIONS = """Errors the exporter hit in each recent window (about a minute
 row("Lag age", 0)
 p = panel("bargauge", f"Current lag age (worst {TOP})",
           [{"expr": "sort_desc({})".format(pair_marked(
-              f"topk({TOP}, {pair_worst(selected('kafka_lag_age_seconds'))})")),
+              f"topk({TOP}, {pair_worst(selected(AGE))})")),
             "legendFormat": PAIR_LEGEND + "{{partial}}{{bound}}", "instant": True}],
           (0, 1, 8, 10), unit="s",
           description="How long each group/topic's worst partition has been behind its topic's "
@@ -265,7 +264,6 @@ def lag_age_trend(title: str, drawn: str, pos: Pos, description: str, legend: st
     return p
 
 
-AGE = "kafka_lag_age_seconds"
 lag_age_trend(f"Lag age per group/topic (worst {TOP}; grey zone = healthy)",
               pair_marked(top_over_range(pair_worst(selected(AGE)), pair_worst(worst(AGE)),
                                          PAIR_KEY)),
@@ -294,7 +292,7 @@ trend(f"Offset lag per partition (worst {TOP})",
       "{{consumer_group}} / {{topic}} / {{partition}}", into=inner)
 # One top 100 by lag age (with state attached via group_left), and the backlog and "at least" flag
 # of exactly those keys (`and on`), so every query has the same rows and the merge lines them up.
-WORST = f"topk(100, {selected('kafka_lag_age_seconds')})"
+WORST = f"topk(100, {selected(AGE)})"
 WITH_STATE = f" * on({KEY}) group_left(state) (kafka_lag_age_state{{{SEL}}} == 1)"
 p = panel("table", "Per-partition state, backlog and lag age (worst 100 by lag age)",
           [{"expr": f"({WORST}){WITH_STATE}", "instant": True, "format": "table"},
