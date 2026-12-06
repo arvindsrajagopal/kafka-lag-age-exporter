@@ -21,8 +21,11 @@ IMAGE_REVISION = $(shell git describe --always --dirty --abbrev=12 2>/dev/null |
 AUDIT_VENV        := $(VENV)/audit
 PIP_AUDIT_VERSION := 2.10.1
 TRIVY_IMAGE       ?= aquasec/trivy:0.74.0
+# Same Prometheus as the manual lab. A unit test keeps the PrometheusRule copy identical to
+# deploy/prometheus/rules.yml, so checking that one file covers both.
+PROMETHEUS_IMAGE  ?= prom/prometheus:v2.53.0
 
-.PHONY: help setup lint fmt typecheck test verify up down pause unpause itest itest-all capture-fixtures env-up env-down env-pause env-unpause itest-env image audit scan
+.PHONY: help setup lint fmt typecheck test verify up down pause unpause itest itest-all capture-fixtures env-up env-down env-pause env-unpause itest-env image audit scan rules-check
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -142,6 +145,10 @@ scan: image ## Scan the built image for known CVEs (Trivy; fails on fixable HIGH
 	docker run --rm -v "$(CURDIR)/build:/scan:ro" -v kafka-lag-age-trivy-cache:/root/.cache/trivy \
 	  $(TRIVY_IMAGE) image --input /scan/image.tar --scanners vuln --quiet --skip-db-update \
 	  --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+rules-check: ## Validate the Prometheus alert rules with promtool (in a container, no network)
+	docker run --rm --network none -v "$(CURDIR)/deploy/prometheus:/rules:ro" \
+	  --entrypoint promtool $(PROMETHEUS_IMAGE) check rules /rules/rules.yml
 
 lab-up: ## Start the manual test lab (dev/manual-lab; then ./dev/manual-lab/lab help)
 	dev/manual-lab/lab up
