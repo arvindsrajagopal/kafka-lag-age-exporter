@@ -187,7 +187,8 @@ def pair_worst(metric: str) -> str:
 # A group/topic with some partitions not ok (so without a lag age) is "(partial)": the strict
 # topic series would drop it entirely, hiding the topics in trouble. Each partition counts 2 when
 # not ok and 0 when ok (it has exactly one state series); "(at least)" adds 1 when any partition
-# is capped, as the exporter's own topic aggregate flags it.
+# is capped, as the exporter's own topic aggregate flags it. The join depends on the exporter
+# always setting a state series to 1 and exporting kafka_lag_age_capped with every lag age.
 _FLAGS = (f'max by ({PAIR_KEY}) ((kafka_lag_age_state{{{SEL},state!="ok"}} * 2) or '
           f'(kafka_lag_age_state{{{SEL},state="ok"}} * 0)) + on({PAIR_KEY}) '
           f'{pair_worst(selected("kafka_lag_age_capped"))}')

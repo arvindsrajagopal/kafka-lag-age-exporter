@@ -224,11 +224,7 @@ def run(
     batch_size: int = 500,
     on_iteration: Callable[[], None] | None = None,
 ) -> None:
-    """Poll the `-offsets` consumer until `stop` is set, applying each pass to state.
-
-    `on_iteration`, when given, is called once per loop pass regardless of whether any messages
-    arrived — the poll thread's liveness heartbeat.
-    """
+    """Poll and apply each pass to state until `stop`; `on_iteration` is the per-pass heartbeat."""
     while not stop.is_set():
         messages = ctx.consumer.consume(num_messages=batch_size, timeout=poll_timeout)
         if messages:

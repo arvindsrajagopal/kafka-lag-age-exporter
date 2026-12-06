@@ -172,7 +172,8 @@ def test_listener_start_hint_says_it_is_retried_and_what_to_check() -> None:
 
 
 def test_internal_errors_have_a_fixed_hint_pointing_at_the_traceback_line() -> None:
-    assert "traceback" in main_module._ERROR_HINTS["internal"]
+    hint = main_module._ERROR_HINTS["internal"]
+    assert all(word in hint for word in ("unexpected", "ERROR line", "traceback", "report"))
 
 
 def test_log_fields_carry_counts_and_fixed_hints_only(caplog: pytest.LogCaptureFixture) -> None:

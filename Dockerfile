@@ -16,8 +16,9 @@ RUN python -m venv /opt/venv \
 FROM python:3.14-slim
 
 # Debian publishes security fixes before a new python:3.14-slim is released, so take them at
-# build time. A cached layer keeps the packages of its first build: rebuild with `make image IMAGE_NO_CACHE=1`
-# (CI always builds fresh) when `make scan` reports fixable findings.
+# build time. A cached layer keeps the packages of its first build: when `make scan` reports
+# fixable findings, `make scan IMAGE_NO_CACHE=1` rebuilds without the cache and rescans in one
+# step (CI always builds fresh).
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \

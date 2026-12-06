@@ -653,7 +653,7 @@ def test_listener_that_cannot_start_is_one_json_error_line_and_exit_code_1(
     assert "error_class" not in error and named in error["detail"]
     assert error["hint"] == main_module._LISTENER_START_HINT
     assert not any(v in output for v in ("Traceback", "nonexistent.invalid", str(tmp_path)))
-    error_values = json.dumps({k: v for k, v in errors[0].items() if k != "timestamp"})
+    error_values = json.dumps({k: v for k, v in error.items() if k != "timestamp"})
     assert busy_port not in error_values
     assert consumer.closed
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as released:

@@ -11,9 +11,12 @@ copy the file and tune them to your service levels.
    rule_files:
      - rules.yml
    ```
-2. Check it: `promtool check rules rules.yml`.
+2. Check it: `promtool check rules rules.yml` (from a checkout, `make rules-check` runs it in a container).
 3. Reload Prometheus (`SIGHUP`, or `POST /-/reload` with `--web.enable-lifecycle`).
 4. Route the `severity` label (`critical`, `warning`) in Alertmanager.
+
+With the Prometheus Operator, apply `deploy/k8s/prometheusrule.yaml` instead: the same rules as a
+`PrometheusRule`.
 
 `KafkaLagAgeExporterDown` matches `up{job="kafka-lag-age-exporter"}`: the job name in the main
 README's scrape example and the Service name the shipped `deploy/k8s` ServiceMonitor uses. Edit

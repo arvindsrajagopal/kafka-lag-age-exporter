@@ -353,6 +353,15 @@ def test_group_topic_marks_join_once_so_the_lag_age_aggregate_runs_once() -> Non
     assert "right now" not in _generator().PARTIAL_TREND_NOTE
 
 
+def test_group_topic_flags_join_reads_the_state_and_capped_series_as_exported() -> None:
+    """Not ok counts 2 and capped adds 1, so the marks need state at 1 and a capped twin."""
+    flags = _generator()._FLAGS
+    assert 'state!="ok"} * 2)' in flags
+    assert 'state="ok"} * 0)' in flags
+    assert "on(cluster, instance, consumer_group, topic)" in flags
+    assert flags.count("kafka_lag_age_capped{") == 1
+
+
 def test_selectors_list_every_partition_key_and_cascade() -> None:
     """The group/topic selectors read the per-partition state series, which every key has, so a
     topic whose partition has no value (or whose topic aggregate is missing) stays selectable."""
