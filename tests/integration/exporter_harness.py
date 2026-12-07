@@ -1,8 +1,10 @@
 """Runs real exporters (`__main__.serve`) against the itest cluster, with throwaway mTLS
-certificates, and scrapes them. Shared by the HTTP and sharding integration tests."""
+certificates, and scrapes them. Shared by the exporter-level integration tests."""
 
 from __future__ import annotations
 
+import http.client
+import re
 import socket
 import ssl
 import subprocess
@@ -175,6 +177,58 @@ class RunningExporter:
     def scrape_context(self) -> ssl.SSLContext:
         """A client context with the trusted client certificate, as Prometheus would use."""
         return client_context(self.server_ca_cert, self.client_cert, self.client_key)
+
+
+_STATE_LINE = re.compile(r"^kafka_lag_age_state\{([^}]*)\} 1\.0$", re.M)
+
+
+def ready(exporter: RunningExporter) -> bool:
+    conn = http.client.HTTPConnection("127.0.0.1", exporter.probe_port, timeout=2.0)
+    try:
+        conn.request("GET", "/readyz")
+        return conn.getresponse().status == 200
+    except OSError:
+        return False
+    finally:
+        conn.close()
+
+
+def metrics_text(exporter: RunningExporter) -> str:
+    status, body = scrape(exporter.metrics_port, exporter.scrape_context())
+    assert status == 200
+    return body.decode()
+
+
+def metric_value(text: str, series: str) -> float:
+    """The value of the exposition line starting with `series` (name plus any labels)."""
+    for line in text.splitlines():
+        if line.startswith(series + " "):
+            return float(line.rsplit(" ", 1)[1])
+    raise AssertionError(f"no {series} series in the scrape")
+
+
+def state_keys(exporter: RunningExporter) -> set[tuple[str, str, str]]:
+    """(group, topic, partition) of every published state series."""
+    keys = set()
+    for labels in _STATE_LINE.findall(metrics_text(exporter)):
+        values = dict(re.findall(r'(\w+)="([^"]*)"', labels))
+        keys.add((values["consumer_group"], values["topic"], values["partition"]))
+    return keys
+
+
+def wait_for_groups(
+    exporter: RunningExporter, groups: set[str], timeout: float = 60.0
+) -> set[tuple[str, str, str]]:
+    """Wait until the exporter is ready and publishes every group in `groups`."""
+    deadline = time.monotonic() + timeout
+    keys: set[tuple[str, str, str]] = set()
+    while time.monotonic() < deadline:
+        if ready(exporter):
+            keys = state_keys(exporter)
+            if groups <= {group for group, _, _ in keys}:
+                return keys
+        time.sleep(1.0)
+    raise AssertionError(f"exporter never reported {sorted(groups)}; saw {sorted(keys)}")
 
 
 @contextmanager

@@ -2,7 +2,9 @@
 
 Against a real SASL/SCRAM + ACL-authorized CP 8.3 cluster (`docker-compose.yml` in this
 directory): exactly the README's minimum ACLs let the exporter become ready; removing any
-one of them produces a classified `auth` error and a not-ready exporter, never a crash.
+one of them produces a classified error and a not-ready exporter, never a crash: `auth` for the
+`__consumer_offsets` Read and group Describe ACLs, `watermark` for the topic Describe ACL (the
+client cannot see the topic, so it is reported as unknown).
 
 The cluster exposes two listeners: `SASL_PLAINTEXT`/SCRAM (`SASL_BOOTSTRAP`), which the exporter
 and its ACLs govern, and a second plain `PLAINTEXT` listener (`SUPER_BOOTSTRAP`) where librdkafka's
@@ -15,6 +17,7 @@ from __future__ import annotations
 import http.client
 import re
 import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -54,6 +57,7 @@ APP_GROUP = "authorizer-app-group"
 WAIT_TIMEOUT_SECONDS = 30.0
 STOP_JOIN_TIMEOUT_SECONDS = 10.0
 COLLECTION_INTERVAL_SECONDS = 2
+_ERRORS_SERIES = 'kafka_lag_age_exporter_collection_errors_total{{error_class="{}"}} '
 
 
 def _offsets_read_acl() -> AclBinding:
@@ -184,8 +188,7 @@ def _openssl(*args: str) -> None:
 
 
 def _self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
-    """A throwaway self-signed cert: the metrics listener needs valid files at startup, but this
-    suite never scrapes `/metrics` (only `/healthz`/`/readyz`, which need no TLS at all)."""
+    """A throwaway self-signed cert the metrics listener both serves and trusts as its client."""
     key = tmp_path / "server-key.pem"
     cert = tmp_path / "server-cert.pem"
     _openssl("genrsa", "-out", str(key), "2048")
@@ -201,6 +204,8 @@ def _self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
         str(cert),
         "-subj",
         "/CN=authorizer-itest",
+        "-addext",
+        "subjectAltName=DNS:localhost,IP:127.0.0.1",
     )
     return cert, key
 
@@ -259,8 +264,19 @@ def _settings(*, probe_port: int, metrics_port: int, cert: Path, key: Path) -> S
 
 
 class _RunningExporter:
-    def __init__(self, probe_port: int, stop: threading.Event, thread: threading.Thread) -> None:
+    def __init__(
+        self,
+        probe_port: int,
+        metrics_port: int,
+        cert: Path,
+        key: Path,
+        stop: threading.Event,
+        thread: threading.Thread,
+    ) -> None:
         self.probe_port = probe_port
+        self._metrics_port = metrics_port
+        self._cert = cert
+        self._key = key
         self._stop = stop
         self._thread = thread
 
@@ -277,6 +293,25 @@ class _RunningExporter:
 
     def ready(self) -> bool:
         return self._probe("/readyz") == 200
+
+    def errors(self, error_class: str) -> float:
+        """The scraped `collection_errors_total` for `error_class`."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cafile=str(self._cert))
+        context.load_cert_chain(certfile=str(self._cert), keyfile=str(self._key))
+        with (
+            socket.create_connection(("127.0.0.1", self._metrics_port), timeout=5.0) as raw,
+            context.wrap_socket(raw, server_hostname="localhost") as tls_sock,
+        ):
+            tls_sock.sendall(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            data = b""
+            while chunk := tls_sock.recv(4096):
+                data += chunk
+        series = _ERRORS_SERIES.format(error_class)
+        for line in data.decode().splitlines():
+            if line.startswith(series):
+                return float(line[len(series) :])
+        raise AssertionError(f"no {error_class} collection_errors_total series in the scrape")
 
     def stop(self) -> None:
         self._stop.set()
@@ -304,7 +339,7 @@ def _run_exporter(tmp_path: Path) -> _RunningExporter:
     thread = threading.Thread(target=main_module.serve, args=(settings, consumer, admin, stop))
     thread.start()
     _wait_for_port(probe_port)
-    return _RunningExporter(probe_port, stop, thread)
+    return _RunningExporter(probe_port, metrics_port, cert, key, stop, thread)
 
 
 def _wait_until(predicate: Callable[[], bool], timeout: float) -> bool:
@@ -321,6 +356,7 @@ def test_exactly_the_required_acls_let_the_exporter_become_ready(tmp_path: Path)
     try:
         assert _wait_until(exporter.ready, 4 * COLLECTION_INTERVAL_SECONDS + WAIT_TIMEOUT_SECONDS)
         assert exporter.healthy()
+        assert exporter.errors("auth") == 0
     finally:
         exporter.stop()
 
@@ -331,7 +367,7 @@ def test_missing_consumer_offsets_read_acl_is_not_ready_never_crashes(
     _revoke_acl(super_admin, _offsets_read_acl())
     exporter = _run_exporter(tmp_path)
     try:
-        time.sleep(3 * COLLECTION_INTERVAL_SECONDS)
+        assert _wait_until(lambda: exporter.errors("auth") > 0, WAIT_TIMEOUT_SECONDS)
         assert exporter.healthy()
         assert not exporter.ready()
     finally:
@@ -346,7 +382,7 @@ def test_missing_group_describe_acl_is_not_ready_never_crashes(
     _revoke_acl(super_admin, _group_describe_acl())
     exporter = _run_exporter(tmp_path)
     try:
-        time.sleep(3 * COLLECTION_INTERVAL_SECONDS)
+        assert _wait_until(lambda: exporter.errors("auth") > 0, WAIT_TIMEOUT_SECONDS)
         assert exporter.healthy()
         assert not exporter.ready()
     finally:
@@ -359,7 +395,7 @@ def test_missing_topic_describe_acl_is_not_ready_never_crashes(
     _revoke_acl(super_admin, _topic_describe_acl())
     exporter = _run_exporter(tmp_path)
     try:
-        time.sleep(3 * COLLECTION_INTERVAL_SECONDS)
+        assert _wait_until(lambda: exporter.errors("watermark") > 0, WAIT_TIMEOUT_SECONDS)
         assert exporter.healthy()
         assert not exporter.ready()
     finally:

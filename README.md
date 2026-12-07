@@ -355,7 +355,7 @@ at most once a minute while unchanged, and INFO `collection recovered` when it c
 | Exit code 2 at start | The JSON error line names the setting or Kafka property |
 | Exit code 1 at start | A listener could not bind or load its TLS files; the `listener could not start` line names the settings; the service manager retries |
 | Not ready, `auth` errors | The ACLs in [Before you deploy](#before-you-deploy). A missing `Describe` on `MONITORING_GROUP_ID` fails every cycle until a restart after the fix; keys keep their normal `state` while every value is withheld |
-| `unavailable` keys with `auth` errors, still ready | The `Describe` ACL on those application topics |
+| `unavailable` keys with `watermark` errors, still ready | The `Describe` ACL on those topics: Kafka then reports them unknown, so their keys may be removed after `STATE_GC_CYCLES` |
 | `stale` keys with `calculation` errors | Pair skew above `MAX_PAIR_SKEW_SECONDS`: slow brokers, an overloaded exporter, or a transaction left open on `__consumer_offsets` (its keys stay `stale` until it ends; `offsets_topic_max_view_behind_seconds` shows for how long). One already open at start-up gives `stale` keys with no error class; the same gauge shows it |
 | Many `stale` keys, `offset_stream` errors | Exporter CPU and network; `OFFSETS_CATCHUP_TIMEOUT_SECONDS` |
 | `unavailable` keys, `connectivity` errors (includes timeouts) | Broker health; advertised listeners must resolve from the exporter (inside its container too); shard large instances |
