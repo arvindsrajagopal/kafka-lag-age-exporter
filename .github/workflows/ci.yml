@@ -1,9 +1,11 @@
 # verify: lint, types, unit tests. image: build the Linux amd64 image and
 # smoke-test it against a real broker. audit / scan: known CVEs in the pinned dependencies
-# and in the image, also weekly because new CVEs appear without code changes. integration:
-# the integration suite against one cp83 cluster, only when started by hand (Actions tab, "Run
-# workflow"); a hand-started run also runs the other jobs. Other clusters, the test
-# environments and the scale benchmark still run locally (`make itest-all`, `make itest-env`).
+# and in the image, also weekly because new CVEs appear without code changes.
+# integration / integration-env: the integration suite on each cluster profile (cp79, cp80,
+# cp83) and in each test environment (tls, sasl, authorizer; these three run on CP 8.3 only),
+# on pushes to main, weekly, when started by hand (Actions tab, "Run workflow") and on
+# Dependabot pull requests, never on other pull requests. A hand-started run also runs the
+# other jobs. The scale benchmark and its three-broker environment still run locally only.
 name: ci
 
 on:
@@ -60,22 +62,47 @@ jobs:
 
   # The image smoke test runs in the image job; the scale benchmark is too slow for CI.
   integration:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [cp79, cp80, cp83]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: make up PROFILE=cp83
-      - run: make itest PROFILE=cp83 PY=python
+      - run: make up PROFILE=${{ matrix.profile }}
+      - run: make itest PROFILE=${{ matrix.profile }} PY=python
         env:
           PYTEST_ADDOPTS: --ignore=tests/integration/test_image_smoke.py --ignore=tests/integration/test_scale_benchmark.py
       - if: always()
-        run: make down PROFILE=cp83
+        run: make down PROFILE=${{ matrix.profile }}
+
+  # Each environment runs only the tests in its own directory, so nothing is left out.
+  integration-env:
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [tls, sasl, authorizer]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make env-up ENV=${{ matrix.env }}
+      - run: make itest-env ENV=${{ matrix.env }} PY=python
+      - if: always()
+        run: make env-down ENV=${{ matrix.env }}
 
   # Weekly too: base-image fixes appear without code changes; a failure means rebuild.
   scan:
