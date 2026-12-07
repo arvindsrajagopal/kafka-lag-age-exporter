@@ -1,0 +1,28 @@
+# Dependency update pull requests for the Python packages and the workflow actions.
+# Docker is left out on purpose: the base image's floating python:3.14-slim tag would only be
+# proposed as Python 3.15, which requires-python excludes, and the cp-kafka image tags of the
+# test clusters are the supported Confluent Platform versions, changed only by hand.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      dev-tools:
+        patterns:
+          - "pytest"
+          - "pytest-timeout"
+          - "hypothesis"
+          - "ruff"
+          - "mypy"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns:
+          - "*"
