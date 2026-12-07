@@ -1,7 +1,9 @@
 # verify: lint, types, unit tests. image: build the Linux amd64 image and
 # smoke-test it against a real broker. audit / scan: known CVEs in the pinned dependencies
-# and in the image, also weekly because new CVEs appear without code changes. The full
-# integration suite needs several clusters and runs locally (`make itest-all`).
+# and in the image, also weekly because new CVEs appear without code changes. integration:
+# the integration suite against one cp83 cluster, only when started by hand (Actions tab, "Run
+# workflow"); a hand-started run also runs the other jobs. Other clusters, the test
+# environments and the scale benchmark still run locally (`make itest-all`, `make itest-env`).
 name: ci
 
 on:
@@ -10,6 +12,7 @@ on:
   pull_request:
   schedule:
     - cron: "0 6 * * 1"  # Mondays 06:00 UTC
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,6 +55,25 @@ jobs:
         env:
           ITEST_PROFILE: cp83
           ITEST_BOOTSTRAP: localhost:19092
+      - if: always()
+        run: make down PROFILE=cp83
+
+  # The image smoke test runs in the image job; the scale benchmark is too slow for CI.
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: make up PROFILE=cp83
+      - run: make itest PROFILE=cp83 PY=python
+        env:
+          PYTEST_ADDOPTS: --ignore=tests/integration/test_image_smoke.py --ignore=tests/integration/test_scale_benchmark.py
       - if: always()
         run: make down PROFILE=cp83
 
