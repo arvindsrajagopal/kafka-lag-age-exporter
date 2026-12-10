@@ -76,7 +76,9 @@ def test_integration_jobs_are_bounded_read_only_and_not_fail_fast() -> None:
     jobs = _jobs()
     for name in _INTEGRATION:
         job = jobs[name]
-        assert re.search(r"^    timeout-minutes: \d+\s*$", job, re.MULTILINE)
+        timeout = re.search(r"^    timeout-minutes: (\d+)\s*$", job, re.MULTILINE)
+        assert timeout is not None
+        assert int(timeout.group(1)) <= 15
         assert "    permissions:\n      contents: read\n" in job
         assert "    strategy:\n      fail-fast: false\n      matrix:\n" in job
 
