@@ -1,5 +1,6 @@
 """The Dependabot configuration: weekly pip updates with dev tools grouped and the two runtime
-dependencies on their own, monthly grouped workflow-action updates, and no Docker ecosystems."""
+dependencies on their own, the confluent-kafka releases that hang skipped, monthly grouped
+workflow-action updates, and no Docker ecosystems."""
 
 from __future__ import annotations
 
@@ -68,6 +69,21 @@ def test_github_actions_are_monthly_at_the_root_and_all_grouped() -> None:
     assert _value(actions, "interval") == "monthly"
     assert _value(actions, "open-pull-requests-limit") == "1"
     assert _list(actions, "patterns") == ["*"]
+
+
+def test_only_the_known_bad_confluent_kafka_releases_are_ignored() -> None:
+    pip = _blocks()["pip"]
+    ignores = re.findall(r'^      - dependency-name: "?([^"\n]+?)"?\s*$', pip, re.MULTILINE)
+    assert ignores == ["confluent-kafka"]
+    versions = re.search(r"^        versions: \[([^\]]*)\]\s*$", pip, re.MULTILINE)
+    assert versions
+    assert [v.strip().strip('"') for v in versions.group(1).split(",")] == [
+        "2.16.0",
+        "2.16.1",
+        "2.16.2",
+    ]
+    assert "confluent-kafka==2.15.1" in _project()["runtime"]
+    assert "ignore:" not in _blocks()["github-actions"]
 
 
 def test_dev_group_covers_every_dev_dependency_and_no_runtime_one() -> None:

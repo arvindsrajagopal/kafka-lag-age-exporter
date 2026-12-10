@@ -17,6 +17,12 @@ updates:
           - "hypothesis"
           - "ruff"
           - "mypy"
+    # In confluent-kafka 2.16.2, get_watermark_offsets called from a second thread blocks past
+    # its own timeout while another thread is inside consume() on the same consumer; the
+    # earlier 2.16 releases are skipped too. A later release is proposed and tested as usual.
+    ignore:
+      - dependency-name: "confluent-kafka"
+        versions: ["2.16.0", "2.16.1", "2.16.2"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
